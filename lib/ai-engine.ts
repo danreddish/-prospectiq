@@ -556,9 +556,13 @@ export async function writeHeyReachMessages(
     ? `\n\nBefore you answer, re-read the sender's instructions for this campaign and make sure ${keys.join(' and ')} follow them where they apply: "${instructions}"`
     : ''
 
+  // v84: the research findings are no longer passed to the LinkedIn writer.
+  // In testing on 1 Dec 2026 the model kept quoting employer news from them
+  // ("everything shifting at Travelport", "the voluntary programme at
+  // Lloyds") despite the rules. Research still scores and picks who to
+  // message; the messages stay general to the person's kind of role.
   const known: string[] = []
   if (input.first_name) known.push(`First name: ${input.first_name}`)
-  known.push(...backgroundLines(research))
 
   const earlierBlock =
     part === 2 && earlier?.msg_1 && earlier?.msg_2
@@ -587,7 +591,7 @@ ${heyReachBrief(instructions)}
 
 ${HEYREACH_PLAYBOOK}${voiceBlock(context.voiceSample)}
 
-${heyReachRules(!!research?.verified)}`,
+${heyReachRules(false)}`,
       messages: [{
         role: 'user',
         content: `Write ${keys.join(' and ')} for this prospect.
@@ -597,7 +601,7 @@ Role: ${input.role || 'Director'}
 Company: ${input.company || 'Unknown'}
 Location: ${input.location || 'Unknown'}${headlineLine(input)}${known.length ? `\n${known.join('\n')}` : ''}${earlierBlock}${reminder}
 
-Return ${keys.join(' and ')} with the ${HEYREACH_MESSAGE_TOOL} tool, one field each.`
+Last check before you answer: say nothing about their employer or anything happening there, give no compliments about their experience or career, never use the words redundancy, restructuring, layoffs, job cuts or exit, and keep each message short.\n\nReturn ${keys.join(' and ')} with the ${HEYREACH_MESSAGE_TOOL} tool, one field each.`
       }],
     }, claudeRequestOptions(opts))
   } catch (err) {
