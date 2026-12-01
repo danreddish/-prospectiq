@@ -445,7 +445,7 @@ Return this exact JSON structure:
 /** v83: the tool the model hands the messages back through. */
 const HEYREACH_MESSAGE_TOOL = 'save_messages'
 
-const MESSAGE_LIMITS: Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', number> = { msg_1: 300, msg_2: 600, msg_3: 600, msg_4: 400 }
+const MESSAGE_LIMITS: Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', number> = { msg_1: 180, msg_2: 350, msg_3: 350, msg_4: 250 }
 
 function heyReachMessageTool(keys: readonly ('msg_1' | 'msg_2' | 'msg_3' | 'msg_4')[]): Anthropic.Tool {
   return {
@@ -461,10 +461,16 @@ function heyReachMessageTool(keys: readonly ('msg_1' | 'msg_2' | 'msg_3' | 'msg_
   }
 }
 
-const HEYREACH_MESSAGE_BRIEF = `msg_1 (Engage in dialogue, sent 24 hours after they accept, max 300 chars): thank them for connecting, using their first name. Stay curious and human. Ask ONE light question about their firm or role that invites a reply. NO pitch, NO mention of the sender's services, NO call ask.
-msg_2 (Build the relationship, 5-7 days later, max 600 chars): give something genuinely useful: an insight, observation or trend relevant to THEIR firm, role or clients. Reference their context. NO pitch, NO service mention, NO ask.
-msg_3 (Build the relationship, 5-7 days later, max 600 chars): a second, different piece of value that builds on msg_2. You may say in one line what the sender works on, kept directional (e.g. "helping owner-run firms win more of the right clients"), never figures. NO ask.
-msg_4 (Exit, 5-7 days later, max 400 chars): a short, gracious close. Acknowledge they are busy, say you won't keep messaging, and leave the door open for them to get in touch if it ever becomes relevant. No hard sell, no call ask, no guilt, no "just bumping this". Never suggest times or include a calendar link. No promised results.`
+// v84 (1 Dec 2026): lighter and shorter, at Dan's request. The old msg_1
+// asked a probing question about the person's job or their employer's news
+// (restructuring, new leadership, their move) the day after they accepted,
+// which read as invasive from a stranger, and msg_2 and msg_3 ran to 450-650
+// characters. Now msg_1 is a plain welcome with no question, and the most
+// any message asks is one easy question.
+const HEYREACH_MESSAGE_BRIEF = `msg_1 (Welcome, sent 24 hours after they accept, max 180 chars): thank them for connecting, using their first name, and add one short friendly line about being glad to connect with people in their area of work (their profession or sector, said simply). That is all. NO question. NO reference to their employer, their role's details, news, changes or anything about them beyond their area of work. NO pitch, NO mention of the sender's services.
+msg_2 (Light touch, 5-7 days later, max 350 chars): one short, genuinely relevant observation about their area of work or sector, then ONE easy question that is quick to answer. Keep it general to people in their kind of role, not personal to them. NO pitch, NO service mention, NO call ask.
+msg_3 (What the sender does, 5-7 days later, max 350 chars): in one plain sentence, say what the sender does and who for, kept directional, never figures. You may end with ONE easy question or simply leave it there. NO call ask, NO meeting ask.
+msg_4 (Exit, 5-7 days later, max 250 chars): a short, gracious close. Say you won't keep messaging and leave the door open if it is ever relevant. No hard sell, no call ask, no guilt, no "just bumping this". Never suggest times or include a calendar link. No promised results.`
 
 /**
  * The brief, with the sender's instructions bound into msg_4 when there are
@@ -484,6 +490,8 @@ const heyReachRules = (verified: boolean) => `RULES FOR EVERY MESSAGE:
 - Equal footing in tone, warm and specific to THIS person. No salesy language, no flattery, no compliments, no "I hope this finds you well".
 - NEVER invent or imply figures, case studies, past clients, examples or statistics: no "a couple of others I've worked with", no "advisers in similar positions found". Directional language only.
 - ${(verified ? VERIFIED_ONLY : NO_GUESSING).replace(/\n/g, '\n- ')}
+- KEEP IT LIGHT. This is a stranger who has just connected. Whatever you know about them only helps you pick a relevant topic; never show it. Never mention news about their employer (restructuring, redundancies, leadership changes, results, mergers), their job moves or career history, how long they have been in a role, or anything that shows they have been looked up. Never mention or assume anything about their pay, bonus, shares, pension, tax or personal finances. Where the playbook says specific beats clever, here that means relevant to their area of work, never personal detail.
+- SHORT. Stay well inside each message's character limit. Two or three short sentences is plenty. Shorter is better than padded.
 - Ask, never tell. Do not tell them what their problem is. If you raise a topic, raise it as a question.
 - At most ONE question per message.
 - Never list the steps or parts of the sender's method.
