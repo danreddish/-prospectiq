@@ -14,8 +14,8 @@ export type HeyReachMessages = Record<HeyReachMessageField, string>
 
 export const HEYREACH_MESSAGE_LABELS: Record<HeyReachMessageField, string> = {
   msg_1: 'Welcome (24 hours after they accept)',
-  msg_2: 'Light touch (5 to 7 days later)',
-  msg_3: 'What you do (5 to 7 days later)',
+  msg_2: 'Relationship (5 to 7 days later)',
+  msg_3: 'Priority check (5 to 7 days later)',
   msg_4: 'Exit (5 to 7 days later)',
 }
 
