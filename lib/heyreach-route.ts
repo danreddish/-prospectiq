@@ -11,7 +11,8 @@ import { linkedInProfileSlug } from '@/lib/linkedin'
 import { HEYREACH_MESSAGE_FIELDS, type HeyReachState, type HeyReachStatus } from '@/lib/heyreach-shared'
 import { campaignGrants, sendGrants, visibleCampaigns, workspacesFor, type CampaignGrant } from '@/lib/heyreach-access'
 import { ACCESS_COLUMNS, accessMessage, planAccess, type AccessProfile } from '@/lib/access'
-import { campaignsAcrossWorkspaces, listWorkspaces, type WorkspaceCampaign } from '@/lib/heyreach-workspaces'
+import { assignedCampaigns, campaignsAcrossWorkspaces, listWorkspaces, type WorkspaceCampaign } from '@/lib/heyreach-workspaces'
+import type { HeyReachCampaign } from '@/lib/heyreach'
 
 type ServerClient = ReturnType<typeof createClient>
 
@@ -63,8 +64,19 @@ export async function canOpenSendToLinkedIn(supabase: ServerClient, userId: stri
  * The HeyReach campaigns this person can see and send into, across the
  * workspaces their grants point at (admins: every workspace).
  */
-export async function userCampaigns(grants: CampaignGrant[] | null): Promise<{ campaigns: WorkspaceCampaign[]; errors: { workspaceName: string; error: string }[] }> {
+export async function userCampaigns(grants: CampaignGrant[] | null): Promise<{
+  campaigns: WorkspaceCampaign[]
+  errors: { workspaceName: string; error: string }[]
+  /** v82: live details for a client's campaigns (keyed by campaignKey), so the caller can skip a second lookup. */
+  details?: Map<string, HeyReachCampaign>
+}> {
   const workspaces = workspacesFor(await listWorkspaces(), grants)
+  if (grants !== null) {
+    // v82: a client's campaigns are known from their grants, so read just
+    // those by ID rather than listing every campaign in the workspace.
+    const { campaigns, errors, details } = await assignedCampaigns(workspaces, grants)
+    return { campaigns: visibleCampaigns(campaigns, grants), errors, details }
+  }
   const { campaigns, errors } = await campaignsAcrossWorkspaces(workspaces)
   return { campaigns: visibleCampaigns(campaigns, grants), errors }
 }

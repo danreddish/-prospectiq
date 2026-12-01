@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { z } from 'zod'
 import { createAdminClient } from '@/lib/supabase/server'
 import { requireHeyReachAdmin } from '@/lib/heyreach-route'
-import { checkHeyReachKey, listHeyReachCampaigns } from '@/lib/heyreach'
+import { heyReachKeyStatus, listHeyReachCampaigns } from '@/lib/heyreach'
 import { listWorkspaces, workspaceKey } from '@/lib/heyreach-workspaces'
 
 export const dynamic = 'force-dynamic'
@@ -20,18 +20,32 @@ const PostSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('remove'), id: z.string().uuid() }),
 ])
 
-/** Each workspace with whether its key still works and how many campaigns it has. */
+/**
+ * Each workspace with whether its key still works and how many campaigns it
+ * has. v82: keyOk is true (HeyReach accepted it), false (HeyReach refused it,
+ * or it can't be read) or null (HeyReach didn't answer, so it couldn't be
+ * checked). A slow campaign list no longer reads as a broken key: the key
+ * is fine and `note` says the count couldn't be fetched.
+ */
 async function describe() {
   const workspaces = await listWorkspaces()
   return Promise.all(
     workspaces.map(async (w) => {
+      let key: string | undefined
       try {
-        const key = await workspaceKey(w.id)
-        const ok = await checkHeyReachKey(key)
-        const campaigns = ok ? (await listHeyReachCampaigns(3500, key)).length : null
-        return { ...w, keyOk: ok, campaigns }
+        key = await workspaceKey(w.id)
       } catch (err) {
-        return { ...w, keyOk: false, campaigns: null, error: err instanceof Error ? err.message : 'Check failed' }
+        return { ...w, keyOk: false, campaigns: null, error: err instanceof Error ? err.message : 'Could not read the key' }
+      }
+      const status = await heyReachKeyStatus(key, 3500)
+      if (status === 'rejected') return { ...w, keyOk: false, campaigns: null, error: 'HeyReach rejected this key' }
+      if (status === 'unchecked') {
+        return { ...w, keyOk: null, campaigns: null, note: "HeyReach didn't answer in time, so the key couldn't be checked. Try again in a minute." }
+      }
+      try {
+        return { ...w, keyOk: true, campaigns: (await listHeyReachCampaigns(3500, key)).length }
+      } catch {
+        return { ...w, keyOk: true, campaigns: null, note: 'HeyReach was slow to list campaigns just now. Try again in a minute.' }
       }
     })
   )
@@ -55,13 +69,12 @@ export async function POST(req: NextRequest) {
     if (process.env.HEYREACH_API_KEY && body.key === process.env.HEYREACH_API_KEY.trim()) {
       return NextResponse.json({ error: "That's your main workspace's key. Generate the key inside the client's workspace in HeyReach." }, { status: 400 })
     }
-    let ok = false
-    try {
-      ok = await checkHeyReachKey(body.key)
-    } catch {
+    // v82: a 5xx or a timeout is HeyReach having a moment, not a bad key.
+    const status = await heyReachKeyStatus(body.key, 5000)
+    if (status === 'unchecked') {
       return NextResponse.json({ error: 'Could not reach HeyReach to check the key. Try again in a minute.' }, { status: 502 })
     }
-    if (!ok) return NextResponse.json({ error: 'HeyReach rejected that key. Copy it again from the workspace in HeyReach.' }, { status: 400 })
+    if (status === 'rejected') return NextResponse.json({ error: 'HeyReach rejected that key. Copy it again from the workspace in HeyReach.' }, { status: 400 })
   }
 
   if (body.action === 'add' || body.action === 'rename') {

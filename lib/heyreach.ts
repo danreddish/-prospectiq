@@ -106,6 +106,21 @@ export async function checkHeyReachKey(apiKey?: string): Promise<boolean> {
   return reply.ok
 }
 
+/**
+ * v82: whether HeyReach accepts a key, without mistaking a slow or broken
+ * HeyReach for a bad key. 'rejected' only when HeyReach says so (401/403);
+ * a timeout, a network error or a 5xx is 'unchecked'.
+ */
+export async function heyReachKeyStatus(apiKey?: string, timeoutMs = 4000): Promise<'ok' | 'rejected' | 'unchecked'> {
+  try {
+    const reply = await heyReachRequest('/auth/CheckApiKey', { method: 'GET', apiKey, timeoutMs })
+    if (reply.ok) return 'ok'
+    return reply.status === 401 || reply.status === 403 ? 'rejected' : 'unchecked'
+  } catch {
+    return 'unchecked'
+  }
+}
+
 export interface HeyReachCampaign {
   id: number
   name: string
@@ -134,6 +149,21 @@ function campaignFrom(item: unknown, detail: unknown): HeyReachCampaign {
     accountIds,
     pushable: PUSHABLE_STATUSES.has(status) && accountIds.length > 0,
   }
+}
+
+/**
+ * v82: one campaign by ID for the access lists. Unlike getHeyReachCampaign,
+ * only "no such campaign" (400/404) reads as null; a timeout, a rejected key
+ * or a 5xx throws, so a slow HeyReach is reported rather than looking like
+ * the campaign was deleted.
+ */
+export async function lookupHeyReachCampaign(id: number, timeoutMs = 4500, apiKey?: string): Promise<HeyReachCampaign | null> {
+  const reply = await heyReachRequest(`/campaign/GetById?campaignId=${id}`, { method: 'GET', timeoutMs, apiKey })
+  if (reply.status === 400 || reply.status === 404) return null
+  if (!reply.ok || !reply.body || typeof reply.body !== 'object') {
+    throw new Error(`HeyReach campaign ${id} returned ${reply.status}: ${reply.text.slice(0, 200)}`)
+  }
+  return campaignFrom(reply.body, reply.body)
 }
 
 /** One campaign by ID, with its sender accounts. */

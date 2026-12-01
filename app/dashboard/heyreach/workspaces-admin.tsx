@@ -12,9 +12,19 @@ interface Workspace {
   name: string
   createdAt?: string
   keyUpdatedAt?: string
-  keyOk: boolean
+  /** v82: true = HeyReach accepted it, false = refused or unreadable, null = HeyReach didn't answer */
+  keyOk: boolean | null
   campaigns: number | null
   error?: string
+  /** v82: a passing problem (HeyReach slow), not a broken key */
+  note?: string
+}
+
+function keyLine(w: Workspace): { text: string; tone: string } {
+  if (w.keyOk === false) return { text: `Key not working${w.error ? `: ${w.error}` : ''}`, tone: 'text-red-400' }
+  if (w.keyOk === null) return { text: w.note || "Couldn't check the key just now.", tone: 'text-amber-400' }
+  if (w.campaigns === null) return { text: `Key works · ${w.note || "couldn't count campaigns just now"}`, tone: 'text-amber-400' }
+  return { text: `Key works · ${w.campaigns} campaign${w.campaigns === 1 ? '' : 's'}`, tone: 'text-green-400' }
 }
 
 async function send(body: unknown) {
@@ -83,8 +93,8 @@ export default function WorkspacesAdmin({ onChange }: { onChange?: () => void })
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-brand-cream">{w.name}</p>
-                  <p className={`text-xs ${w.keyOk ? 'text-green-400' : 'text-red-400'}`}>
-                    {w.keyOk ? `Key works · ${w.campaigns ?? 0} campaign${w.campaigns === 1 ? '' : 's'}` : `Key not working${w.error ? `: ${w.error}` : ''}`}
+                  <p className={`text-xs ${keyLine(w).tone}`}>
+                    {keyLine(w).text}
                     {!w.id && <span className="text-brand-beige"> · key in Netlify</span>}
                   </p>
                 </div>
