@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireHeyReachSender, userCampaigns } from '@/lib/heyreach-route'
-import { checkHeyReachKey, getHeyReachCampaign, campaignProblem } from '@/lib/heyreach'
-import { workspaceKey, type WorkspaceCampaign } from '@/lib/heyreach-workspaces'
+import { heyReachKeyStatus, getHeyReachCampaign, lookupHeyReachCampaign, campaignProblem, type HeyReachCampaign } from '@/lib/heyreach'
+import { campaignKey, listWorkspaces, MAIN_WORKSPACE_NAME, workspaceKey, type WorkspaceCampaign } from '@/lib/heyreach-workspaces'
 import { HEYREACH_TEST_CAMPAIGN } from '@/lib/heyreach-shared'
 
 export const dynamic = 'force-dynamic'
@@ -44,11 +44,26 @@ export async function GET(req: NextRequest) {
   const wantedWorkspace = ws === null ? undefined : ws === '' || ws === 'main' ? null : ws
 
   try {
-    if (auth.admin && !(await checkHeyReachKey())) {
+    // v82: only a real refusal from HeyReach counts as a bad key; a slow
+    // HeyReach carries on and is reported by the steps below.
+    if (auth.admin && (await heyReachKeyStatus(undefined, 3000)) === 'rejected') {
       return NextResponse.json({ keySet: true, keyValid: false, campaigns: [], problem: 'HeyReach rejected the main API key.' }, NO_STORE)
     }
-    const { campaigns, errors } = await userCampaigns(auth.grants)
-    const chosen = pick(campaigns, wantedId, wantedWorkspace, auth.admin)
+    // v82: clients' campaigns are read by ID inside userCampaigns. An admin
+    // asking for one campaign by ID also reads it directly, alongside the
+    // full list, so a slow list can't hide the campaign they picked.
+    const direct: Promise<HeyReachCampaign | null> =
+      auth.admin && wantedId && wantedWorkspace !== undefined
+        ? (async () => lookupHeyReachCampaign(wantedId, 4500, await workspaceKey(wantedWorkspace)))().catch(() => null)
+        : Promise.resolve(null)
+    const [{ campaigns, errors, details }, directDetail] = await Promise.all([userCampaigns(auth.grants), direct])
+    let chosen = pick(campaigns, wantedId, wantedWorkspace, auth.admin)
+    if (!chosen && directDetail && wantedId && wantedWorkspace !== undefined) {
+      const workspaceName =
+        wantedWorkspace === null ? MAIN_WORKSPACE_NAME : (await listWorkspaces()).find((w) => w.id === wantedWorkspace)?.name || 'Workspace'
+      chosen = { id: wantedId, name: directDetail.name || `Campaign ${wantedId}`, status: directDetail.status, workspaceId: wantedWorkspace, workspaceName }
+      campaigns.push(chosen)
+    }
     if (!chosen) {
       const listProblem = errors.length ? ` Could not list: ${errors.map((e) => `${e.workspaceName}: ${e.error}`).join('; ')}` : ''
       const problem = auth.admin
@@ -58,8 +73,11 @@ export async function GET(req: NextRequest) {
         : say('No campaign found.')
       return NextResponse.json({ keySet: true, keyValid: true, campaigns, campaign: null, problem }, NO_STORE)
     }
-    // GetById carries the sender accounts and the live status.
-    const detail = await getHeyReachCampaign(chosen.id, 4000, await workspaceKey(chosen.workspaceId))
+    // GetById carries the sender accounts and the live status. v82: reuse
+    // it when it was already read above.
+    let detail: HeyReachCampaign | null = details?.get(campaignKey(chosen.id, chosen.workspaceId)) ?? null
+    if (!detail && directDetail && chosen.id === wantedId && chosen.workspaceId === wantedWorkspace) detail = directDetail
+    if (!detail) detail = await getHeyReachCampaign(chosen.id, 4000, await workspaceKey(chosen.workspaceId))
     const campaign = detail ? { ...detail, workspaceId: chosen.workspaceId, workspaceName: chosen.workspaceName } : null
     return NextResponse.json(
       {

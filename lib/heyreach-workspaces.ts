@@ -7,7 +7,7 @@
 // Keys never go to the browser and are never logged.
 
 import { createAdminClient } from '@/lib/supabase/server'
-import { heyReachKeyIsSet, listHeyReachCampaigns, type HeyReachCampaignSummary } from '@/lib/heyreach'
+import { heyReachKeyIsSet, lookupHeyReachCampaign, listHeyReachCampaigns, type HeyReachCampaign, type HeyReachCampaignSummary } from '@/lib/heyreach'
 
 export const MAIN_WORKSPACE_NAME = 'Main workspace'
 
@@ -77,4 +77,56 @@ export async function campaignsAcrossWorkspaces(
     else errors.push({ workspaceName: workspaces[i].name, error: r.reason instanceof Error ? r.reason.message : String(r.reason) })
   })
   return { campaigns, errors }
+}
+
+/** Key for a campaign within a workspace, used to match details to campaigns. */
+export function campaignKey(id: number, workspaceId: string | null): string {
+  return `${workspaceId ?? 'main'}:${id}`
+}
+
+/**
+ * v82: only the campaigns a client has been assigned, each read on its own
+ * (GET /campaign/GetById) instead of listing the whole workspace. A client
+ * has a handful of campaigns at most, and HeyReach's full list
+ * (/campaign/GetAll) can take longer than our timeout on a slow day, which
+ * used to lock Send to LinkedIn and the pipeline. Details (sender accounts,
+ * live status) come back too, so callers don't need a second lookup.
+ * A campaign HeyReach no longer knows simply drops out, as before.
+ */
+export async function assignedCampaigns(
+  workspaces: HeyReachWorkspace[],
+  grants: { heyreachCampaignId: number; workspaceId: string | null }[],
+  timeoutMs = 4500
+): Promise<{
+  campaigns: WorkspaceCampaign[]
+  errors: { workspaceName: string; error: string }[]
+  details: Map<string, HeyReachCampaign>
+}> {
+  const seen = new Set<string>()
+  const wanted: { id: number; workspace: HeyReachWorkspace }[] = []
+  for (const g of grants) {
+    const k = campaignKey(g.heyreachCampaignId, g.workspaceId)
+    if (seen.has(k)) continue
+    seen.add(k)
+    // A grant for a workspace that's gone (or a main key not set) drops out.
+    const workspace = workspaces.find((w) => (w.id ?? null) === (g.workspaceId ?? null))
+    if (workspace) wanted.push({ id: g.heyreachCampaignId, workspace })
+  }
+  const results = await Promise.allSettled(
+    wanted.map(async ({ id, workspace }) => lookupHeyReachCampaign(id, timeoutMs, await workspaceKey(workspace.id)))
+  )
+  const campaigns: WorkspaceCampaign[] = []
+  const errors: { workspaceName: string; error: string }[] = []
+  const details = new Map<string, HeyReachCampaign>()
+  results.forEach((r, i) => {
+    const { id, workspace } = wanted[i]
+    if (r.status === 'rejected') {
+      errors.push({ workspaceName: workspace.name, error: r.reason instanceof Error ? r.reason.message : String(r.reason) })
+      return
+    }
+    if (!r.value) return
+    details.set(campaignKey(id, workspace.id), r.value)
+    campaigns.push({ id, name: r.value.name || `Campaign ${id}`, status: r.value.status, workspaceId: workspace.id, workspaceName: workspace.name })
+  })
+  return { campaigns, errors, details }
 }
