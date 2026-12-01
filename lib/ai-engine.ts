@@ -268,6 +268,24 @@ const MESSAGE_PLAYBOOK = `HOW TO WRITE THESE MESSAGES
 9. One idea per message. The first line has to earn the second: no warm-up such as "I hope you are well" or "I wanted to reach out".
 10. Make no an easy answer. The last message lets them go gracefully and leaves the door open.`
 
+// v84: the LinkedIn sequence follows the sender's own library, step by step.
+// Principles are paraphrased from the books in Dan's project: LinkedIn
+// Unlocked (the LINK Method), Breakthrough Advertising, Influence, $100M
+// Leads, SPIN Selling, Sell or Be Sold and the LinkedIn Algorithm Insights
+// Report 2026.
+const HEYREACH_PLAYBOOK = `HOW TO WRITE THESE MESSAGES (drawn from the sender's own library; follow it)
+The LINK Method (LinkedIn Unlocked):
+- Welcome: short and friendly. Thank them, show genuine interest, ask for nothing, never pitch. A question is optional here, so leave it out.
+- Relationship, about a week later: give them something genuinely useful about what matters in their kind of work. No pitch. The sender comes across as a helpful resource.
+- Priority check, about a week after that: only once value has been given. Low pressure. Say what the sender does, then check whether it is even a priority for them, framed as your own assumption and easy to say no to.
+- An irrelevant message is spam. Every message is for their benefit, not the sender's.
+Breakthrough Advertising (Schwartz): a new connection does not know the sender and is not thinking about the sender's subject. Start where they are. Do not sell or educate early. Relevance beats cleverness.
+Influence (Cialdini): give before asking. Be likeable through genuine interest, never flattery. Ask only for a small, easy yes.
+$100M Leads (Hormozi): each message moves them one small step: noticed, then engaged, then interested. Give value with nothing attached.
+SPIN Selling (Rackham): offering a solution too early creates objections. Ask about their world before saying what the sender does.
+Sell or Be Sold (Cardone): trust first. Give, give, give.
+LinkedIn Algorithm Insights Report 2026: short beats long and specific beats generic. Polished, AI-sounding writing gets ignored. Write like a real person typing a quick note.`
+
 function voiceBlock(sample: string | null | undefined): string {
   const text = (sample || '').trim()
   if (!text) return ''
@@ -445,7 +463,7 @@ Return this exact JSON structure:
 /** v83: the tool the model hands the messages back through. */
 const HEYREACH_MESSAGE_TOOL = 'save_messages'
 
-const MESSAGE_LIMITS: Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', number> = { msg_1: 300, msg_2: 600, msg_3: 600, msg_4: 400 }
+const MESSAGE_LIMITS: Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', number> = { msg_1: 180, msg_2: 350, msg_3: 350, msg_4: 250 }
 
 function heyReachMessageTool(keys: readonly ('msg_1' | 'msg_2' | 'msg_3' | 'msg_4')[]): Anthropic.Tool {
   return {
@@ -461,10 +479,16 @@ function heyReachMessageTool(keys: readonly ('msg_1' | 'msg_2' | 'msg_3' | 'msg_
   }
 }
 
-const HEYREACH_MESSAGE_BRIEF = `msg_1 (Engage in dialogue, sent 24 hours after they accept, max 300 chars): thank them for connecting, using their first name. Stay curious and human. Ask ONE light question about their firm or role that invites a reply. NO pitch, NO mention of the sender's services, NO call ask.
-msg_2 (Build the relationship, 5-7 days later, max 600 chars): give something genuinely useful: an insight, observation or trend relevant to THEIR firm, role or clients. Reference their context. NO pitch, NO service mention, NO ask.
-msg_3 (Build the relationship, 5-7 days later, max 600 chars): a second, different piece of value that builds on msg_2. You may say in one line what the sender works on, kept directional (e.g. "helping owner-run firms win more of the right clients"), never figures. NO ask.
-msg_4 (Exit, 5-7 days later, max 400 chars): a short, gracious close. Acknowledge they are busy, say you won't keep messaging, and leave the door open for them to get in touch if it ever becomes relevant. No hard sell, no call ask, no guilt, no "just bumping this". Never suggest times or include a calendar link. No promised results.`
+// v84 (1 Dec 2026): lighter and shorter, at Dan's request. The old msg_1
+// asked a probing question about the person's job or their employer's news
+// (restructuring, new leadership, their move) the day after they accepted,
+// which read as invasive from a stranger, and msg_2 and msg_3 ran to 450-650
+// characters. Now msg_1 is a plain welcome with no question, and the most
+// any message asks is one easy question.
+const HEYREACH_MESSAGE_BRIEF = `msg_1 (Welcome, sent 24 hours after they accept, max 180 chars): thank them for connecting, using their first name, and add one short friendly line about being glad to connect with people in their area of work (their profession or sector, said simply). That is all. NO question. NO reference to their employer, their role's details, news, changes or anything about them beyond their area of work. NO pitch, NO mention of the sender's services.
+msg_2 (Relationship, LINK step 4, 5-7 days later, max 350 chars): give one genuinely useful observation or insight about THEIR day-to-day work (for example their profession, their function or their sector), then you may ask ONE easy question that is quick to answer. It is about their work, not the sender's subject: nothing about money, pensions, shares, savings, tax, retirement or anything the sender sells. Nothing specific to their employer. Keep it general to people in their kind of role. NO pitch, NO service mention, NO call ask.
+msg_3 (Priority check, LINK step 5, 5-7 days later, max 350 chars): in one plain sentence say what the sender does and who for, kept directional, never figures. Then ask ONE low-pressure question that checks whether that is even a priority for them right now, framed as your own assumption and easy to say no to. NO call ask, NO meeting ask, NO calendar link.
+msg_4 (Exit, 5-7 days later, max 250 chars): a short, gracious close. Say you won't keep messaging and leave the door open if it is ever relevant. No hard sell, no call ask, no guilt, no "just bumping this". Never suggest times or include a calendar link. No promised results.`
 
 /**
  * The brief, with the sender's instructions bound into msg_4 when there are
@@ -484,6 +508,9 @@ const heyReachRules = (verified: boolean) => `RULES FOR EVERY MESSAGE:
 - Equal footing in tone, warm and specific to THIS person. No salesy language, no flattery, no compliments, no "I hope this finds you well".
 - NEVER invent or imply figures, case studies, past clients, examples or statistics: no "a couple of others I've worked with", no "advisers in similar positions found". Directional language only.
 - ${(verified ? VERIFIED_ONLY : NO_GUESSING).replace(/\n/g, '\n- ')}
+- KEEP IT LIGHT. This is a stranger who has just connected. Whatever you know about them only helps you pick a relevant topic; never show it. Never mention news about their employer (restructuring, redundancies, leadership changes, new leadership, results, mergers), their job moves or career history, how long they have been in a role, or anything that shows they have been looked up. Never state or assume anything about their pay, bonus, shares, pension, tax or personal finances; msg_3 may only ask, in general terms, whether the sender's area is a priority for them. Where the playbook says specific beats clever, here that means relevant to their area of work, never personal detail.
+- Never use the words redundancy, redundancies, restructuring, layoffs, job cuts or exit in any message, even when describing the sender. They read as alarming from a stranger.
+- SHORT. Stay well inside each message's character limit. Two or three short sentences is plenty. Shorter is better than padded.
 - Ask, never tell. Do not tell them what their problem is. If you raise a topic, raise it as a question.
 - At most ONE question per message.
 - Never list the steps or parts of the sender's method.
@@ -529,9 +556,13 @@ export async function writeHeyReachMessages(
     ? `\n\nBefore you answer, re-read the sender's instructions for this campaign and make sure ${keys.join(' and ')} follow them where they apply: "${instructions}"`
     : ''
 
+  // v84: the research findings are no longer passed to the LinkedIn writer.
+  // In testing on 1 Dec 2026 the model kept quoting employer news from them
+  // ("everything shifting at Travelport", "the voluntary programme at
+  // Lloyds") despite the rules. Research still scores and picks who to
+  // message; the messages stay general to the person's kind of role.
   const known: string[] = []
   if (input.first_name) known.push(`First name: ${input.first_name}`)
-  known.push(...backgroundLines(research))
 
   const earlierBlock =
     part === 2 && earlier?.msg_1 && earlier?.msg_2
@@ -558,9 +589,9 @@ Sender: ${context.senderName} | Who the sender is targeting: ${context.niche}${s
 THE FULL SEQUENCE (LINK Method order). You are writing ${keys.join(' and ')} only.
 ${heyReachBrief(instructions)}
 
-${MESSAGE_PLAYBOOK}${voiceBlock(context.voiceSample)}
+${HEYREACH_PLAYBOOK}${voiceBlock(context.voiceSample)}
 
-${heyReachRules(!!research?.verified)}`,
+${heyReachRules(false)}`,
       messages: [{
         role: 'user',
         content: `Write ${keys.join(' and ')} for this prospect.
@@ -570,7 +601,7 @@ Role: ${input.role || 'Director'}
 Company: ${input.company || 'Unknown'}
 Location: ${input.location || 'Unknown'}${headlineLine(input)}${known.length ? `\n${known.join('\n')}` : ''}${earlierBlock}${reminder}
 
-Return ${keys.join(' and ')} with the ${HEYREACH_MESSAGE_TOOL} tool, one field each.`
+Last check before you answer: say nothing about their employer or anything happening there, give no compliments about their experience or career, never use the words redundancy, restructuring, layoffs, job cuts or exit, and keep each message short.\n\nReturn ${keys.join(' and ')} with the ${HEYREACH_MESSAGE_TOOL} tool, one field each.`
       }],
     }, claudeRequestOptions(opts))
   } catch (err) {

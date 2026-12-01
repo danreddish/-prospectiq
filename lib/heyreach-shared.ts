@@ -14,17 +14,18 @@ export type HeyReachMessages = Record<HeyReachMessageField, string>
 
 export const HEYREACH_MESSAGE_LABELS: Record<HeyReachMessageField, string> = {
   msg_1: 'Welcome (24 hours after they accept)',
-  msg_2: 'Value (5 to 7 days later)',
-  msg_3: 'Value (5 to 7 days later)',
+  msg_2: 'Relationship (5 to 7 days later)',
+  msg_3: 'Priority check (5 to 7 days later)',
   msg_4: 'Exit (5 to 7 days later)',
 }
 
 /** Suggested lengths. Over these is flagged, not blocked. */
 export const HEYREACH_MESSAGE_SOFT_LIMITS: Record<HeyReachMessageField, number> = {
-  msg_1: 300,
-  msg_2: 600,
-  msg_3: 600,
-  msg_4: 400,
+  // v84: shorter sequence (was 300 / 600 / 600 / 400)
+  msg_1: 180,
+  msg_2: 350,
+  msg_3: 350,
+  msg_4: 250,
 }
 
 export type HeyReachStatus = 'draft' | 'approved' | 'rejected' | 'pushing' | 'pushed' | 'push_failed'
