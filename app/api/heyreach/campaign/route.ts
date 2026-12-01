@@ -15,6 +15,9 @@ export const dynamic = 'force-dynamic'
 // The status changes when the campaign is started, so never cache this.
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } }
 
+/** v83: how long a client's own campaign lookup may take. */
+const CLIENT_LOOKUP_MS = 6500
+
 /**
  * The campaign to check. A campaign asked for by id is that campaign or
  * nothing: never a silent fallback to another one. With nothing asked for,
@@ -56,7 +59,9 @@ export async function GET(req: NextRequest) {
       auth.admin && wantedId && wantedWorkspace !== undefined
         ? (async () => lookupHeyReachCampaign(wantedId, 4500, await workspaceKey(wantedWorkspace)))().catch(() => null)
         : Promise.resolve(null)
-    const [{ campaigns, errors, details }, directDetail] = await Promise.all([userCampaigns(auth.grants), direct])
+    // v83: HeyReach's single-campaign lookup took 1 to 6 seconds on 1 Dec
+    // 2026, so a client's check waits up to 6.5s (still inside Netlify's 10s).
+    const [{ campaigns, errors, details }, directDetail] = await Promise.all([userCampaigns(auth.grants, CLIENT_LOOKUP_MS), direct])
     let chosen = pick(campaigns, wantedId, wantedWorkspace, auth.admin)
     if (!chosen && directDetail && wantedId && wantedWorkspace !== undefined) {
       const workspaceName =
@@ -71,7 +76,9 @@ export async function GET(req: NextRequest) {
           ? `That campaign isn't available right now.${listProblem}`
           : `Choose the campaign to send into.${listProblem}`
         : say('No campaign found.')
-      return NextResponse.json({ keySet: true, keyValid: true, campaigns, campaign: null, problem }, NO_STORE)
+      // v83: retryable tells the page HeyReach was slow or unreachable (not a
+      // missing campaign), so it tries again by itself before showing this.
+      return NextResponse.json({ keySet: true, keyValid: true, campaigns, campaign: null, problem, retryable: errors.length > 0 }, NO_STORE)
     }
     // GetById carries the sender accounts and the live status. v82: reuse
     // it when it was already read above.
@@ -90,6 +97,6 @@ export async function GET(req: NextRequest) {
       NO_STORE
     )
   } catch (err) {
-    return NextResponse.json({ keySet: true, campaigns: [], problem: say(err instanceof Error ? err.message : 'HeyReach check failed') }, NO_STORE)
+    return NextResponse.json({ keySet: true, campaigns: [], problem: say(err instanceof Error ? err.message : 'HeyReach check failed'), retryable: true }, NO_STORE)
   }
 }
