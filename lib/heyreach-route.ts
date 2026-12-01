@@ -64,7 +64,7 @@ export async function canOpenSendToLinkedIn(supabase: ServerClient, userId: stri
  * The HeyReach campaigns this person can see and send into, across the
  * workspaces their grants point at (admins: every workspace).
  */
-export async function userCampaigns(grants: CampaignGrant[] | null): Promise<{
+export async function userCampaigns(grants: CampaignGrant[] | null, clientTimeoutMs?: number): Promise<{
   campaigns: WorkspaceCampaign[]
   errors: { workspaceName: string; error: string }[]
   /** v82: live details for a client's campaigns (keyed by campaignKey), so the caller can skip a second lookup. */
@@ -74,7 +74,7 @@ export async function userCampaigns(grants: CampaignGrant[] | null): Promise<{
   if (grants !== null) {
     // v82: a client's campaigns are known from their grants, so read just
     // those by ID rather than listing every campaign in the workspace.
-    const { campaigns, errors, details } = await assignedCampaigns(workspaces, grants)
+    const { campaigns, errors, details } = await assignedCampaigns(workspaces, grants, clientTimeoutMs)
     return { campaigns: visibleCampaigns(campaigns, grants), errors, details }
   }
   const { campaigns, errors } = await campaignsAcrossWorkspaces(workspaces)

@@ -47,6 +47,8 @@ interface CampaignCheck {
 }
 
 const TEST_SIZE = 5
+/** v83: tries of the campaign check before showing a slow-HeyReach problem. */
+const CHECK_ATTEMPTS = 3
 
 const STATUS_LABEL: Record<string, string> = {
   draft: 'Waiting for your review',
@@ -91,6 +93,7 @@ export default function HeyReachTest({
 }) {
   const [rows, setRows] = useState<TestRow[]>(initialRows)
   const [check, setCheck] = useState<CampaignCheck | null>(null)
+  const [checkNote, setCheckNote] = useState('')
   const [busy, setBusy] = useState('')
   const [confirmPush, setConfirmPush] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, HeyReachState>>({})
@@ -123,15 +126,33 @@ export default function HeyReachTest({
   // v79: which HeyReach campaign to send into (any workspace for an admin;
   // only the campaigns assigned to this user otherwise). The server checks it
   // again on every send.
+  // v83: when HeyReach is slow (the server marks the reply retryable), try
+  // again by itself up to CHECK_ATTEMPTS times before showing the problem.
   async function runCheck(target?: { id: number; workspaceId: string | null }) {
     const chosen = target || (check?.campaign ? { id: check.campaign.id, workspaceId: check.campaign.workspaceId } : null)
     const q = chosen ? `?heyreach_campaign_id=${chosen.id}&workspace_id=${chosen.workspaceId || 'main'}` : ''
-    try {
-      const res = await fetch(`/api/heyreach/campaign${q}`, { cache: 'no-store' })
-      setCheck(await res.json())
-    } catch {
-      setCheck({ keySet: false, problem: 'Could not reach ProspectIQ.' })
+    for (let attempt = 1; attempt <= CHECK_ATTEMPTS; attempt++) {
+      const last = attempt === CHECK_ATTEMPTS
+      try {
+        const res = await fetch(`/api/heyreach/campaign${q}`, { cache: 'no-store' })
+        const json = (await res.json()) as CampaignCheck & { retryable?: boolean }
+        if (json.retryable && !last) {
+          setCheckNote(`HeyReach is slow to answer. Trying again (${attempt + 1} of ${CHECK_ATTEMPTS})...`)
+          await new Promise((r) => setTimeout(r, 1500))
+          continue
+        }
+        setCheck(json)
+      } catch {
+        if (!last) {
+          setCheckNote(`Trying again (${attempt + 1} of ${CHECK_ATTEMPTS})...`)
+          await new Promise((r) => setTimeout(r, 1500))
+          continue
+        }
+        setCheck({ keySet: false, problem: 'Could not reach ProspectIQ.' })
+      }
+      break
     }
+    setCheckNote('')
   }
   useEffect(() => {
     runCheck()
@@ -297,7 +318,7 @@ export default function HeyReachTest({
       <section className="border border-brand-charcoal rounded-lg p-5 text-sm">
         <div className="flex items-center justify-between">
           <h2 className="text-brand-cream font-semibold">LinkedIn campaign</h2>
-          <button onClick={() => runCheck()} className="btn-secondary text-xs px-3 py-1.5">Check again</button>
+          <button onClick={() => runCheck()} disabled={!!checkNote} className="btn-secondary text-xs px-3 py-1.5">Check again</button>
         </div>
         {((check?.campaigns?.length || 0) > 1 || (!check?.campaign && (check?.campaigns?.length || 0) > 0)) && (
           <label className="text-brand-beige text-xs flex items-center gap-2 mt-3">
@@ -323,8 +344,8 @@ export default function HeyReachTest({
             </select>
           </label>
         )}
-        {!check ? (
-          <p className="text-brand-beige mt-2">Checking...</p>
+        {!check || checkNote ? (
+          <p className="text-brand-beige mt-2">{checkNote || 'Checking...'}</p>
         ) : check.problem ? (
           <p className="text-red-400 mt-2">{check.problem}</p>
         ) : (
