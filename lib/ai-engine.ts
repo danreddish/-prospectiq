@@ -442,6 +442,25 @@ Return this exact JSON structure:
 // requests: part 1 writes msg_1 and msg_2, part 2 writes msg_3 and msg_4
 // with the first two in view so the sequence reads as one.
 
+/** v83: the tool the model hands the messages back through. */
+const HEYREACH_MESSAGE_TOOL = 'save_messages'
+
+const MESSAGE_LIMITS: Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', number> = { msg_1: 300, msg_2: 600, msg_3: 600, msg_4: 400 }
+
+function heyReachMessageTool(keys: readonly ('msg_1' | 'msg_2' | 'msg_3' | 'msg_4')[]): Anthropic.Tool {
+  return {
+    name: HEYREACH_MESSAGE_TOOL,
+    description: 'Save the LinkedIn messages written for this prospect, exactly as they should be sent.',
+    input_schema: {
+      type: 'object',
+      properties: Object.fromEntries(
+        keys.map((k) => [k, { type: 'string', description: `The full text of ${k}, at most ${MESSAGE_LIMITS[k]} characters.` }])
+      ),
+      required: [...keys],
+    },
+  }
+}
+
 const HEYREACH_MESSAGE_BRIEF = `msg_1 (Engage in dialogue, sent 24 hours after they accept, max 300 chars): thank them for connecting, using their first name. Stay curious and human. Ask ONE light question about their firm or role that invites a reply. NO pitch, NO mention of the sender's services, NO call ask.
 msg_2 (Build the relationship, 5-7 days later, max 600 chars): give something genuinely useful: an insight, observation or trend relevant to THEIR firm, role or clients. Reference their context. NO pitch, NO service mention, NO ask.
 msg_3 (Build the relationship, 5-7 days later, max 600 chars): a second, different piece of value that builds on msg_2. You may say in one line what the sender works on, kept directional (e.g. "helping owner-run firms win more of the right clients"), never figures. NO ask.
@@ -528,7 +547,12 @@ export async function writeHeyReachMessages(
       // Lower than the default 1.0 so the brief and the sender's
       // instructions are followed more consistently.
       temperature: 0.4,
-      system: `Write LinkedIn messages for the sender's LinkedIn sequence. Return JSON only.
+      // v83: the messages come back through a forced tool call, so the reply
+      // is always the fields we need. As plain JSON in text, about 1 in 6
+      // replies on 1 Dec 2026 came back as prose with no JSON at all.
+      tools: [heyReachMessageTool(keys)],
+      tool_choice: { type: 'tool', name: HEYREACH_MESSAGE_TOOL },
+      system: `Write LinkedIn messages for the sender's LinkedIn sequence. Return them with the ${HEYREACH_MESSAGE_TOOL} tool.
 Sender: ${context.senderName} | Who the sender is targeting: ${context.niche}${serviceCtx}${customBlock}
 
 THE FULL SEQUENCE (LINK Method order). You are writing ${keys.join(' and ')} only.
@@ -546,8 +570,7 @@ Role: ${input.role || 'Director'}
 Company: ${input.company || 'Unknown'}
 Location: ${input.location || 'Unknown'}${headlineLine(input)}${known.length ? `\n${known.join('\n')}` : ''}${earlierBlock}${reminder}
 
-Return this exact JSON structure:
-{${keys.map((k) => `"${k}": "..."`).join(', ')}}`
+Return ${keys.join(' and ')} with the ${HEYREACH_MESSAGE_TOOL} tool, one field each.`
       }],
     }, claudeRequestOptions(opts))
   } catch (err) {
@@ -556,7 +579,21 @@ Return this exact JSON structure:
   }
   logClaudeCall(`HeyReach part ${part}`, startedAt, response)
 
-  const raw = parseJsonObject<Record<string, unknown>>(responseText(response), `HeyReach part ${part}`)
+  // v83: read the tool call; fall back to JSON in the text. If neither is
+  // there, log what came back so the cause can be seen.
+  const toolUse = response.content.find((b) => b.type === 'tool_use')
+  let raw: Record<string, unknown>
+  if (toolUse && toolUse.type === 'tool_use' && toolUse.input && typeof toolUse.input === 'object') {
+    raw = toolUse.input as Record<string, unknown>
+  } else {
+    const text = responseText(response)
+    try {
+      raw = parseJsonObject<Record<string, unknown>>(text, `HeyReach part ${part}`)
+    } catch (err) {
+      console.error(`[Research] HeyReach part ${part} reply had no messages. It began: ${text.slice(0, 300).replace(/\s+/g, ' ')}`)
+      throw err
+    }
+  }
   const out: Partial<Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', string>> = {}
   for (const k of keys) {
     const value = typeof raw[k] === 'string' ? removeDashes(raw[k] as string) : ''
