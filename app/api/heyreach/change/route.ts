@@ -211,11 +211,14 @@ export async function POST(req: NextRequest) {
     return reply(status, { error, heyreach: next })
   }
 
+  // HeyReach is sometimes slow (GetById took over 2.5s in testing), so a
+  // timeout before the update is said plainly: nothing was sent.
+  const slow = (detail: string) => (auth.admin ? detail : "HeyReach was slow to answer, so nothing was sent. Try again in a minute.")
   let heyCampaign
   try {
-    heyCampaign = await getHeyReachCampaign(campaignIdInHeyReach, 2500, apiKey)
+    heyCampaign = await getHeyReachCampaign(campaignIdInHeyReach, 3500, apiKey)
   } catch (err) {
-    return await fail(502, plain(err instanceof Error ? err.message : 'Could not reach HeyReach.'))
+    return await fail(502, slow(err instanceof Error ? err.message : 'Could not reach HeyReach.'))
   }
   const problem = campaignProblem(heyCampaign, heyCampaign?.name || `campaign ${campaignIdInHeyReach}`)
   if (problem || !heyCampaign) return await fail(409, auth.admin ? problem || 'HeyReach campaign not found.' : "Your LinkedIn campaign isn't running, so nothing was sent.")
@@ -224,11 +227,12 @@ export async function POST(req: NextRequest) {
   const slug = linkedInProfileSlug(profileUrl)
   let found: { campaignStatus: string | null } | undefined
   try {
-    const { leads, truncated } = await getCampaignLeads(heyCampaign.id, { maxLeads: 1000, deadline: Date.now() + Math.min(4000, left() - 4000), apiKey })
+    // Leave at least 3s for the update itself.
+    const { leads, truncated } = await getCampaignLeads(heyCampaign.id, { maxLeads: 1000, deadline: Date.now() + Math.min(4500, left() - 3000), apiKey })
     found = leads.find((l) => linkedInProfileSlug(l.profileUrl) === slug)
     if (!found && truncated) return await fail(503, "Couldn't check the whole campaign in time, so nothing was sent. Try again.")
   } catch (err) {
-    return await fail(502, plain(`Could not read the campaign's leads: ${err instanceof Error ? err.message : err}`))
+    return await fail(502, slow(`Could not read the campaign's leads: ${err instanceof Error ? err.message : err}`))
   }
   if (!found) return await fail(409, "This person isn't in the HeyReach campaign any more, so nothing was sent.")
   const live = normaliseStatus(found.campaignStatus)
