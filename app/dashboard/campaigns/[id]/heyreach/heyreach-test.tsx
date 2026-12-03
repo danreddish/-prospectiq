@@ -97,6 +97,9 @@ export default function HeyReachTest({
   const [busy, setBusy] = useState('')
   const [confirmPush, setConfirmPush] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, HeyReachState>>({})
+  // v85: unsaved edits to a change for someone already in HeyReach, and which change is awaiting send confirmation.
+  const [changeDrafts, setChangeDrafts] = useState<Record<string, Partial<Record<HeyReachMessageField, string>>>>({})
+  const [confirmChange, setConfirmChange] = useState('')
 
   const exclusionOf = (r: TestRow) => {
     const slug = linkedInProfileSlug(r.linkedin_url)
@@ -175,9 +178,12 @@ export default function HeyReachTest({
 
   // v80: everyone written for and not yet sent or rejected, as saved, in one
   // Word document for the adviser's compliance team.
-  const forCompliance = inTest.filter((r) => r.heyreach?.status === 'draft' || r.heyreach?.status === 'approved')
+  // v85: plus anyone in HeyReach with new messages waiting, with the new text.
+  const forCompliance = inTest.filter(
+    (r) => r.heyreach?.status === 'draft' || r.heyreach?.status === 'approved' || (r.heyreach?.status === 'pushed' && !!r.heyreach.change)
+  )
   function compliancePack() {
-    const unsaved = forCompliance.filter((r) => drafts[r.id]).map((r) => cleanPersonName(r.name))
+    const unsaved = forCompliance.filter((r) => drafts[r.id] || changeDrafts[r.id]).map((r) => cleanPersonName(r.name))
     if (unsaved.length) {
       toast.error(`Save or undo your edits for ${unsaved.join(', ')} first, so the pack matches what's saved.`)
       return
@@ -191,7 +197,7 @@ export default function HeyReachTest({
           role: r.role,
           company: r.company,
           profileUrl: s.profile_url || r.linkedin_url,
-          messages: s.msgs || {},
+          messages: (s.status === 'pushed' && s.change ? s.change.msgs : s.msgs) || {},
         }
       })
     )
@@ -284,6 +290,57 @@ export default function HeyReachTest({
     }
     setBusy('')
     toast.success(`HeyReach accepted ${accepted} of ${list.length}.`)
+  }
+
+  // ── v85: changing the messages of someone already in HeyReach ──
+
+  function dropChangeDraft(id: string) {
+    setChangeDrafts((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  async function changeAction(r: TestRow, action: 'start' | 'save' | 'approve' | 'cancel', label: string) {
+    setBusy(`${label} ${cleanPersonName(r.name)}...`)
+    const edits = changeDrafts[r.id]
+    const { ok, data } = await post('/api/heyreach/change', {
+      campaign_id: campaign.id,
+      prospect_id: r.id,
+      action,
+      ...(edits && (action === 'save' || action === 'approve') ? { msgs: edits } : {}),
+    })
+    setBusy('')
+    if (!ok) return toast.error(data.error || 'Could not save')
+    updateRow(r.id, data.heyreach, true)
+    if (action !== 'start') dropChangeDraft(r.id)
+    setConfirmChange('')
+  }
+
+  async function rewriteChange(r: TestRow) {
+    setBusy(`Rewriting messages for ${cleanPersonName(r.name)}...`)
+    for (const part of [1, 2] as const) {
+      const { ok, data } = await post('/api/heyreach/change', { campaign_id: campaign.id, prospect_id: r.id, action: 'write', part })
+      if (!ok) {
+        setBusy('')
+        return toast.error(`${cleanPersonName(r.name)}: ${data.error || `messages part ${part} failed`}`)
+      }
+      updateRow(r.id, data.heyreach, true)
+    }
+    dropChangeDraft(r.id)
+    setBusy('')
+  }
+
+  async function sendChange(r: TestRow) {
+    setConfirmChange('')
+    setBusy(`Sending the new messages for ${cleanPersonName(r.name)} to HeyReach...`)
+    const { ok, data } = await post('/api/heyreach/change', { campaign_id: campaign.id, prospect_id: r.id, action: 'send' })
+    setBusy('')
+    if (data.heyreach) updateRow(r.id, data.heyreach, true)
+    if (!ok) return toast.error(`${cleanPersonName(r.name)}: ${data.error || 'not changed'}`)
+    if (data.warning) toast.warning(data.warning)
+    else toast.success(`HeyReach now has the new messages for ${cleanPersonName(r.name)}.`)
   }
 
   async function checkStuck(r: TestRow) {
@@ -505,6 +562,116 @@ export default function HeyReachTest({
                   </p>
                 </div>
               )}
+
+              {status === 'pushed' && r.heyreach?.push?.outcome === 'accepted' && (() => {
+                const ch = r.heyreach?.change
+                const last = r.heyreach?.changes?.[r.heyreach.changes.length - 1]
+                const chEdits = changeDrafts[r.id]
+                const chDirty = !!chEdits
+                const chMsgs = { ...ch?.msgs, ...chEdits }
+                const chMissing = HEYREACH_MESSAGE_FIELDS.filter((f) => !(chMsgs[f] || '').trim())
+                return (
+                  <div className="mt-4">
+                    {last && (
+                      <p className="text-brand-beige text-xs mb-2">
+                        Messages changed in HeyReach on {new Date(last.at).toLocaleString('en-GB')}
+                        {last.outcome === 'added' ? ' (HeyReach took it as a new lead: check the campaign)' : ''}.
+                      </p>
+                    )}
+                    {!ch ? (
+                      <>
+                        <button onClick={() => changeAction(r, 'start', 'Opening the messages for')} disabled={!!busy} className="btn-secondary text-xs px-3 py-1.5">
+                          Change messages
+                        </button>
+                        <p className="text-brand-beige text-xs mt-2">
+                          Rewrite or edit the four messages and send the new text to HeyReach. No second connection request. Any message HeyReach has already sent stays as it was.
+                        </p>
+                      </>
+                    ) : (
+                      <div className="border border-brand-rose-gold/40 rounded-lg p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-brand-cream text-sm font-semibold">New messages for HeyReach</p>
+                          <span className={`text-xs border rounded px-2 py-1 whitespace-nowrap ${ch.status === 'approved' && !chDirty ? STATUS_CLASS.approved : STATUS_CLASS.draft}`}>
+                            {ch.status === 'approved' && !chDirty ? 'Approved, not sent yet' : 'Waiting for your review'}
+                          </span>
+                        </div>
+                        <p className="text-brand-beige text-xs mt-1">
+                          The messages above are what HeyReach has now. These replace them once approved and sent. If you paused this person in HeyReach, resume them there afterwards.
+                        </p>
+                        <div className="space-y-3 mt-3">
+                          {HEYREACH_MESSAGE_FIELDS.map((f) => {
+                            const text = chMsgs[f] || ''
+                            const limit = HEYREACH_MESSAGE_SOFT_LIMITS[f]
+                            const hasDash = /[—]|\s–\s/.test(text)
+                            return (
+                              <div key={f}>
+                                <div className="flex justify-between text-xs mb-1">
+                                  <span className="text-brand-cream font-semibold">
+                                    {f} <span className="text-brand-beige font-normal">{HEYREACH_MESSAGE_LABELS[f]}</span>
+                                  </span>
+                                  <span className={text.length > limit || hasDash ? 'text-red-400' : 'text-brand-beige'}>
+                                    {text.length}/{limit}
+                                    {hasDash ? ' · has a dash' : ''}
+                                  </span>
+                                </div>
+                                <textarea
+                                  className="w-full text-sm h-24 resize-y"
+                                  aria-label={`New ${f} for ${cleanPersonName(r.name)}`}
+                                  value={text}
+                                  onChange={(e) => setChangeDrafts((prev) => ({ ...prev, [r.id]: { ...prev[r.id], [f]: e.target.value } }))}
+                                />
+                              </div>
+                            )
+                          })}
+                        </div>
+                        {chMissing.length > 0 && <p className="text-red-400 text-xs mt-3">Missing before it can be approved: {chMissing.join(', ')}.</p>}
+                        {ch.error && <p className="text-red-400 text-xs mt-3">{ch.error}</p>}
+                        {chDirty && ch.status === 'approved' && (
+                          <p className="text-brand-rose-gold text-xs mt-3">Saving these edits takes the approval away. You&apos;ll need to approve again.</p>
+                        )}
+                        <div className="flex flex-wrap gap-2 mt-4">
+                          {chDirty && (
+                            <button onClick={() => changeAction(r, 'save', 'Saving')} disabled={!!busy} className="btn-secondary text-xs px-3 py-1.5">
+                              Save edits
+                            </button>
+                          )}
+                          {(ch.status !== 'approved' || chDirty) && (
+                            <button onClick={() => changeAction(r, 'approve', 'Approving')} disabled={!!busy || chMissing.length > 0} className="btn-primary text-xs px-3 py-1.5">
+                              {chDirty ? 'Save and approve' : 'Approve'}
+                            </button>
+                          )}
+                          {ch.status === 'approved' && !chDirty && confirmChange !== r.id && (
+                            <button onClick={() => setConfirmChange(r.id)} disabled={!!busy} className="btn-primary text-xs px-3 py-1.5">
+                              Send new messages to HeyReach
+                            </button>
+                          )}
+                          <button onClick={() => rewriteChange(r)} disabled={!!busy} className="btn-secondary text-xs px-3 py-1.5">
+                            Rewrite messages
+                          </button>
+                          <button onClick={() => changeAction(r, 'cancel', 'Cancelling the change for')} disabled={!!busy} className="btn-secondary text-xs px-3 py-1.5">
+                            Cancel change
+                          </button>
+                        </div>
+                        {confirmChange === r.id && ch.status === 'approved' && !chDirty && (
+                          <div className="mt-3">
+                            <p className="text-brand-cream text-sm">
+                              This replaces the messages HeyReach holds for {cleanPersonName(r.name)} in &ldquo;{r.heyreach?.push?.heyreach_campaign_name}&rdquo;. It doesn&apos;t send a new connection request.
+                            </p>
+                            <div className="flex gap-2 mt-2">
+                              <button onClick={() => sendChange(r)} disabled={!!busy} className="btn-primary text-sm">
+                                Yes, send the new messages
+                              </button>
+                              <button onClick={() => setConfirmChange('')} className="btn-secondary text-sm">
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {!locked && (
                 <div className="flex flex-wrap gap-2 mt-4">
