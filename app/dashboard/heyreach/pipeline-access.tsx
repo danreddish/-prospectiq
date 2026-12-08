@@ -22,6 +22,9 @@ interface Assignment {
   can_send: boolean
   campaign_name: string | null
   assigned_at: string
+  /** v86 */
+  call_booking?: boolean
+  call_booking_webhook?: { id: number | null; host: string; created_at: string } | null
 }
 
 interface Campaign {
@@ -87,6 +90,30 @@ export default function PipelineAccess() {
       setSaving(false)
     }
   }
+
+  // v86: call booking switch. On creates a HeyReach webhook pointing at this site.
+  async function callBooking(a: Assignment, action: 'on' | 'off' | 'repoint') {
+    if (action === 'on' && !window.confirm(`Switch on call booking for ${a.name || a.email} on "${a.campaign_name || a.heyreach_campaign_id}"?\n\nReplies in this campaign will be read by ProspectIQ. When someone says yes to a call, a drafted reply waits on the LinkedIn pipeline page for approval. Nothing is sent without it.`)) return
+    setSaving(true)
+    try {
+      const res = await fetch('/api/heyreach/call-booking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, user_id: a.user_id, heyreach_campaign_id: a.heyreach_campaign_id }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(json.error || 'Could not save')
+      if (json.warning) toast.warning(json.warning, { duration: 10000 })
+      else toast.success(action === 'off' ? 'Call booking switched off' : action === 'repoint' ? 'Replies now come to this site' : 'Call booking switched on')
+      load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const here = typeof window !== 'undefined' ? window.location.host : ''
 
   const label = (u: { email: string; name: string | null }) => (u.name ? `${u.name} (${u.email})` : u.email)
 
@@ -157,8 +184,30 @@ export default function PipelineAccess() {
                   <p className="text-brand-beige text-xs">
                     {a.workspace_name ? `${a.workspace_name} · ` : ''}{a.campaign_name || `Campaign ${a.heyreach_campaign_id}`} · {a.can_send ? 'sees and sends' : 'sees the pipeline only'} · since {new Date(a.assigned_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
                   </p>
+                  {a.call_booking && (
+                    <p className="text-brand-rose-gold text-xs mt-0.5">
+                      Call booking on ·{' '}
+                      {a.call_booking_webhook
+                        ? a.call_booking_webhook.host === here
+                          ? 'replies come to this site'
+                          : `replies go to ${a.call_booking_webhook.host}`
+                        : 'no webhook, use "Check for new replies"'}
+                      {(!a.call_booking_webhook || a.call_booking_webhook.host !== here) && (
+                        <button onClick={() => callBooking(a, 'repoint')} disabled={saving} className="underline ml-2">
+                          Send replies here
+                        </button>
+                      )}
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
+                <button
+                  onClick={() => callBooking(a, a.call_booking ? 'off' : 'on')}
+                  disabled={saving}
+                  className="btn-secondary text-xs px-3 py-1.5"
+                >
+                  {a.call_booking ? 'Call booking off' : 'Call booking on'}
+                </button>
                 <button
                   onClick={() => {
                     if (!a.can_send && !a.workspace_id && !window.confirm('This campaign is in your main workspace, so it sends from your LinkedIn. Let this user send into it?')) return

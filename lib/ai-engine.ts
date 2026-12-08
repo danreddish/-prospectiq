@@ -286,7 +286,7 @@ SPIN Selling (Rackham): offering a solution too early creates objections. Ask ab
 Sell or Be Sold (Cardone): trust first. Give, give, give.
 LinkedIn Algorithm Insights Report 2026: short beats long and specific beats generic. Polished, AI-sounding writing gets ignored. Write like a real person typing a quick note.`
 
-function voiceBlock(sample: string | null | undefined): string {
+export function voiceBlock(sample: string | null | undefined): string {
   const text = (sample || '').trim()
   if (!text) return ''
   return `\n\nTHE SENDER'S VOICE. These are messages the sender has really written. Write in this voice: their rhythm, sentence length, greetings, sign-off and how formal they are. Use it for style only. Do not copy their sentences, and take no facts, names, offers or claims from them. Where their style breaks a rule below, the rule wins.\n"""\n${text.slice(0, 3000)}\n"""`
