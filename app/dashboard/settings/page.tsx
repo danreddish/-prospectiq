@@ -7,6 +7,7 @@ import { PLANS, RECRUITMENT_PLAN, ADVISER_TYPES, PERMISSION_OPTIONS, PLAN_LIMITS
 import { recruitmentAccess } from '@/lib/recruitment/access-rules'
 
 import { VOICE_SAMPLE_MAX } from '@/lib/voice'
+import BookingSettingsSection from './booking-settings'
 
 export default function SettingsPage() {
   const [profile, setProfile] = useState<any>(null)
@@ -444,6 +445,9 @@ export default function SettingsPage() {
           </button>
         </form>
       </div>
+      {/* v86: call booking, once it is switched on for one of their campaigns */}
+      <BookingSettingsSection />
+
       {/* v76: Recruitment profile (account level) */}
       <div id="recruitment" className="bg-brand-charcoal-deep rounded-xl border border-brand-charcoal p-6 mb-8 scroll-mt-8">
         <div className="flex items-center justify-between mb-2">

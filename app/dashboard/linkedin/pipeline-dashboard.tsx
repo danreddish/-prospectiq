@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { formatRate, ratio, type PipelineActivity, type PipelineFunnel, type PipelineLead, type PipelineStage } from '@/lib/heyreach-pipeline'
+import CallsToBook from './calls-to-book'
 
 interface Campaign {
   id: number
@@ -133,6 +134,9 @@ export default function PipelineDashboard({ admin }: { admin: boolean }) {
           </button>
         </div>
       </div>
+
+      {/* v86: leads who said yes to a call, waiting for approval (shows once call booking is on) */}
+      <CallsToBook />
 
       {/* Filters: one row, above everything they change */}
       <div className="flex flex-wrap items-center gap-3">

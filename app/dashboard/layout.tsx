@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import { PLAN_LIMITS, PlanTier } from '@/types'
 import { isAdmin, researchAccess, effectiveUsage, accessMessage } from '@/lib/access'
@@ -39,6 +39,13 @@ export default async function DashboardLayout({
     .select('heyreach_campaign_id', { count: 'exact', head: true })
     .eq('user_id', user.id)
 
+  // v86: calls waiting for approval, for the LinkedIn pipeline badge. Own
+  // rows by RLS; admins approve for clients, so they count everyone's.
+  const callsQuery = isAdmin(user.email)
+    ? createAdminClient().from('call_bookings').select('id', { count: 'exact', head: true }).eq('status', 'to_approve')
+    : supabase.from('call_bookings').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('status', 'to_approve')
+  const { count: callsToBook } = await callsQuery
+
   const limits = PLAN_LIMITS[(profile.plan_tier as PlanTier)] || PLAN_LIMITS.free
   // v75.7: a cycle that has passed counts as reset, matching the database.
   const used = effectiveUsage(profile)
@@ -77,7 +84,7 @@ export default async function DashboardLayout({
         <nav className="flex-1 p-4 space-y-1">
           <NavLink href="/dashboard" label="Dashboard" />
           <NavLink href="/dashboard/campaigns" label="Campaigns" />
-          {(admin || (pipelineCampaigns || 0) > 0) && <NavLink href="/dashboard/linkedin" label="LinkedIn pipeline" />}
+          {(admin || (pipelineCampaigns || 0) > 0) && <NavLink href="/dashboard/linkedin" label="LinkedIn pipeline" badge={callsToBook || 0} badgeTitle={`${callsToBook || 0} call${callsToBook === 1 ? '' : 's'} to approve`} />}
           <NavLink href="/dashboard/recruitment" label="Recruitment" badge={unreadAlerts || 0} />
           <NavLink href="/dashboard/recruitment/watchlist" label="Watchlist" sub />
           <NavLink href="/dashboard/recruitment/alerts" label="Alerts" sub />
@@ -156,7 +163,7 @@ function planLabel(tier: string, trialEndsAt: string | null): string {
   return `${tier} plan`
 }
 
-function NavLink({ href, label, badge = 0, sub = false }: { href: string; label: string; badge?: number; sub?: boolean }) {
+function NavLink({ href, label, badge = 0, sub = false, badgeTitle }: { href: string; label: string; badge?: number; sub?: boolean; badgeTitle?: string }) {
   return (
     <Link
       href={href}
@@ -166,7 +173,7 @@ function NavLink({ href, label, badge = 0, sub = false }: { href: string; label:
     >
       <span>{label}</span>
       {badge > 0 && (
-        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-brand-rose-gold text-brand-dark text-[10px] font-bold flex items-center justify-center" title={`${badge} unread alert${badge === 1 ? '' : 's'}`}>
+        <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-brand-rose-gold text-brand-dark text-[10px] font-bold flex items-center justify-center" title={badgeTitle || `${badge} unread alert${badge === 1 ? '' : 's'}`}>
           {badge > 99 ? '99+' : badge}
         </span>
       )}

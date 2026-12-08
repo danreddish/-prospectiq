@@ -22,6 +22,13 @@
 //         leadConnectionStatus, leadMessageStatus (v78 pipeline)
 //   - POST /stats/GetOverallStats                {accountIds, campaignIds, startDate, endDate}
 //         -> {overallStats, byDayStats} (v78 pipeline)
+//   - v86 call booking (from HeyReach's Postman collection):
+//     GET  /inbox/GetChatroom/{accountId}/{conversationId}  one conversation with its messages
+//     POST /inbox/GetConversationsV2 {filters: {linkedInAccountIds, campaignIds, ...}, offset, limit}
+//          -> {totalCount, items[]}; each item has messages[] with sender "ME" for ours
+//     POST /inbox/SendMessage {message, subject, conversationId, linkedInAccountId}
+//     POST /webhooks/CreateWebhook {webhookName, webhookUrl, eventType, campaignIds}
+//     DELETE /webhooks/DeleteWebhook?webhookId=
 //   - 300 requests a minute across the whole API.
 
 import { HEYREACH_MESSAGE_FIELDS, type HeyReachMessages } from '@/lib/heyreach-shared'
@@ -55,7 +62,7 @@ export interface HeyReachReply {
 
 async function heyReachRequest(
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown; timeoutMs?: number; apiKey?: string } = {}
+  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; timeoutMs?: number; apiKey?: string } = {}
 ): Promise<HeyReachReply> {
   // v79: a workspace's own key, or the main workspace's key from Netlify.
   const key = init.apiKey || process.env.HEYREACH_API_KEY
@@ -547,4 +554,128 @@ export function heyReachError(reply: HeyReachReply): string {
   const errors = pick<Record<string, unknown>>(b, 'errors')
   const detail = errors && typeof errors === 'object' ? Object.values(errors).flat().filter((e) => typeof e === 'string').join(' ') : ''
   return [fromBody, detail].filter(Boolean).join(' ').slice(0, 300) || `HTTP ${reply.status}`
+}
+
+// ── v86: inbox and webhooks, for call booking ──
+
+export interface InboxMessage {
+  body: string
+  at: string | null
+  /** True for a message from the campaign's LinkedIn account (HeyReach's sender "ME"). */
+  fromUs: boolean
+}
+
+export interface InboxConversation {
+  id: string
+  linkedInAccountId: number | null
+  lastMessageAt: string | null
+  lastMessageFromUs: boolean | null
+  lead: {
+    profileUrl: string | null
+    firstName: string | null
+    lastName: string | null
+    company: string | null
+    position: string | null
+    headline: string | null
+    email: string | null
+  }
+  /** Oldest first. */
+  messages: InboxMessage[]
+}
+
+function fromUs(sender: unknown): boolean | null {
+  if (typeof sender !== 'string' || !sender.trim()) return null
+  return sender.trim().toUpperCase() === 'ME'
+}
+
+function conversationFrom(item: unknown): InboxConversation | null {
+  const id = str(pick(item, 'id', 'conversationId'))
+  if (!id) return null
+  const profile = (pick<Record<string, unknown>>(item, 'correspondentProfile', 'lead', 'correspondent') || {}) as Record<string, unknown>
+  const account = pick<Record<string, unknown>>(item, 'linkedInAccount')
+  const accountId = Number(pick(item, 'linkedInAccountId') ?? pick(account, 'id'))
+  const raw = pick<unknown[]>(item, 'messages') || []
+  const messages: InboxMessage[] = raw
+    .map((m) => ({
+      body: str(pick(m, 'body', 'message', 'text')) || '',
+      at: str(pick(m, 'createdAt', 'sentAt', 'timestamp')),
+      fromUs: fromUs(pick(m, 'sender')) === true,
+    }))
+    .filter((m) => m.body)
+    .sort((a, b) => (a.at || '').localeCompare(b.at || ''))
+  return {
+    id,
+    linkedInAccountId: Number.isFinite(accountId) && accountId > 0 ? accountId : null,
+    lastMessageAt: str(pick(item, 'lastMessageAt')),
+    lastMessageFromUs: fromUs(pick(item, 'lastMessageSender')),
+    lead: {
+      profileUrl: str(profile.profileUrl),
+      firstName: str(profile.firstName),
+      lastName: str(profile.lastName),
+      company: str(profile.companyName),
+      position: str(profile.position),
+      headline: str(profile.headline),
+      email: str(profile.emailAddress),
+    },
+    messages,
+  }
+}
+
+/** One LinkedIn conversation with its messages, or null if HeyReach doesn't know it. */
+export async function getChatroom(accountId: number, conversationId: string, apiKey?: string, timeoutMs = 4000): Promise<InboxConversation | null> {
+  const reply = await heyReachRequest(`/inbox/GetChatroom/${accountId}/${encodeURIComponent(conversationId)}`, { method: 'GET', timeoutMs, apiKey })
+  if (reply.status === 404 || reply.status === 400) return null
+  if (!reply.ok) throw new Error(`HeyReach conversation returned ${reply.status}: ${heyReachError(reply)}`)
+  return conversationFrom(payload(reply.body))
+}
+
+/** The latest conversations for some campaigns, newest first (HeyReach's order). */
+export async function getConversations(
+  filters: { campaignIds: number[]; linkedInAccountIds?: number[] },
+  opts: { limit?: number; offset?: number; apiKey?: string; timeoutMs?: number } = {}
+): Promise<{ totalCount: number; items: InboxConversation[] }> {
+  const reply = await heyReachRequest('/inbox/GetConversationsV2', {
+    body: {
+      filters: { linkedInAccountIds: filters.linkedInAccountIds || [], campaignIds: filters.campaignIds, searchString: '' },
+      offset: opts.offset ?? 0,
+      limit: Math.min(100, opts.limit ?? 50),
+    },
+    timeoutMs: opts.timeoutMs ?? 5000,
+    apiKey: opts.apiKey,
+  })
+  if (!reply.ok) throw new Error(`HeyReach conversations returned ${reply.status}: ${heyReachError(reply)}`)
+  const body = payload(reply.body)
+  const items = (pick<unknown[]>(body, 'items', 'conversations', 'data') || []).map(conversationFrom).filter((c): c is InboxConversation => !!c)
+  return { totalCount: Number(pick(body, 'totalCount', 'total') || items.length), items }
+}
+
+/** Sends a LinkedIn message into an existing conversation from the campaign's account. */
+export async function sendInboxMessage(
+  input: { conversationId: string; linkedInAccountId: number; message: string },
+  apiKey?: string,
+  timeoutMs = 6000
+): Promise<HeyReachReply> {
+  return heyReachRequest('/inbox/SendMessage', {
+    body: { message: input.message, subject: '', conversationId: input.conversationId, linkedInAccountId: input.linkedInAccountId },
+    timeoutMs,
+    apiKey,
+  })
+}
+
+/** A webhook in this workspace. campaignIds empty = every campaign. */
+export async function createHeyReachWebhook(
+  input: { name: string; url: string; eventType: string; campaignIds: number[] },
+  apiKey?: string,
+  timeoutMs = 5000
+): Promise<{ webhookId: number | null; reply: HeyReachReply }> {
+  const reply = await heyReachRequest('/webhooks/CreateWebhook', {
+    body: { webhookName: input.name, webhookUrl: input.url, eventType: input.eventType, campaignIds: input.campaignIds },
+    timeoutMs,
+    apiKey,
+  })
+  return { webhookId: reply.ok ? idFrom(reply.body, 'id', 'webhookId') : null, reply }
+}
+
+export async function deleteHeyReachWebhook(webhookId: number, apiKey?: string, timeoutMs = 5000): Promise<HeyReachReply> {
+  return heyReachRequest(`/webhooks/DeleteWebhook?webhookId=${webhookId}`, { method: 'DELETE', timeoutMs, apiKey })
 }
