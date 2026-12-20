@@ -14,7 +14,9 @@
 export type PipelineStage =
   | 'waiting'
   | 'request_sent'
+  | 'ended'
   | 'accepted'
+  | 'stuck'
   | 'messaged'
   | 'replied'
   | 'finished'
@@ -25,7 +27,9 @@ export type PipelineStage =
 export const STAGE_LABELS: Record<PipelineStage, string> = {
   waiting: 'Waiting to start',
   request_sent: 'Request sent',
+  ended: 'Sequence ended',
   accepted: 'Accepted',
+  stuck: 'Accepted, not messaged',
   messaged: 'Messaged',
   replied: 'Replied',
   finished: 'Finished, no reply',
@@ -58,6 +62,10 @@ export interface PipelineFunnel {
   accepted: number
   messaged: number
   replied: number
+  /** v87: sent a request, not accepted, and their sequence has finished */
+  ended: number
+  /** v87: accepted after their sequence finished, so never messaged */
+  stuck: number
   /** accepted / requestsSent, 0 to 1, or null with nothing sent */
   acceptanceRate: number | null
   /** replied / messaged, 0 to 1, or null with nothing messaged */
@@ -96,8 +104,11 @@ export function leadStage(lead: Pick<PipelineLead, 'campaignStatus' | 'connectio
   if (campaign === 'failed') return 'removed'
   if (message === 'messagereply') return 'replied'
   if (message === 'messagesent') return 'messaged'
-  if (connection === 'connectionaccepted') return 'accepted'
-  if (connection === 'connectionsent') return 'request_sent'
+  // v87: HeyReach keeps updating the connection after a sequence has finished,
+  // but never sends that person anything. Someone who accepts then is stuck,
+  // and someone still to accept would be.
+  if (connection === 'connectionaccepted') return campaign === 'finished' ? 'stuck' : 'accepted'
+  if (connection === 'connectionsent') return campaign === 'finished' ? 'ended' : 'request_sent'
   if (campaign === 'finished') return 'finished'
   if (campaign === 'paused') return 'paused'
   return 'waiting'
@@ -155,6 +166,8 @@ export function funnelFrom(leads: PipelineLead[]): PipelineFunnel {
     accepted,
     messaged,
     replied,
+    ended: leads.filter((l) => leadStage(l) === 'ended').length,
+    stuck: leads.filter((l) => leadStage(l) === 'stuck').length,
     acceptanceRate: ratio(accepted, requestsSent),
     replyRate: ratio(replied, messaged),
   }

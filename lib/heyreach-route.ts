@@ -1,14 +1,13 @@
 // v77: shared bits for the /api/heyreach/* routes. Admin only in v77; from
 // v79 the sending routes also serve users with a HeyReach campaign assigned.
 
-import { createHash } from 'crypto'
 import type { DeepResearchState } from '@/lib/deep-research/state'
 import { NextResponse } from 'next/server'
 import type { User } from '@supabase/supabase-js'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { isAdmin } from '@/lib/admin'
 import { linkedInProfileSlug } from '@/lib/linkedin'
-import { HEYREACH_MESSAGE_FIELDS, type HeyReachState, type HeyReachStatus } from '@/lib/heyreach-shared'
+import { type HeyReachState, type HeyReachStatus } from '@/lib/heyreach-shared'
 import { campaignGrants, sendGrants, visibleCampaigns, workspacesFor, type CampaignGrant } from '@/lib/heyreach-access'
 import { ACCESS_COLUMNS, accessMessage, planAccess, type AccessProfile } from '@/lib/access'
 import { assignedCampaigns, campaignsAcrossWorkspaces, listWorkspaces, type WorkspaceCampaign } from '@/lib/heyreach-workspaces'
@@ -179,16 +178,8 @@ export function exclusionMessage(source: 'ulinc' | 'heyreach'): string {
     : 'This person has already been sent to HeyReach.'
 }
 
-/** Fingerprint of everything that would be sent. Set at approval, checked at push. */
-export function approvalHash(state: HeyReachState): string {
-  const parts = [
-    (state.first_name || '').trim(),
-    (state.last_name || '').trim(),
-    linkedInProfileSlug(state.profile_url) || '',
-    ...HEYREACH_MESSAGE_FIELDS.map((f) => (state.msgs?.[f] || '').trim()),
-  ]
-  return createHash('sha256').update(JSON.stringify(parts)).digest('hex')
-}
+// Lives in heyreach-approval.ts from v87, shared with the late accepter job.
+export { approvalHash } from '@/lib/heyreach-approval'
 
 /**
  * Saves the HeyReach state only if the row is still in a status we expect

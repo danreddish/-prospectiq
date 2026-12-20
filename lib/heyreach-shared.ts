@@ -1,8 +1,9 @@
 // v77: HeyReach test types and checks shared by the browser and the server.
-// No secrets and no server-only imports here.
+// No secrets and no server-only imports here. Relative imports only: the late
+// accepter job (v87) is bundled by Netlify, which doesn't read the "@/" alias.
 
-import { linkedInProfileSlug } from '@/lib/linkedin'
-import { cleanPersonName } from '@/lib/names'
+import { linkedInProfileSlug } from './linkedin'
+import { cleanPersonName } from './names'
 
 /** The live campaign the five-person test goes into. */
 export const HEYREACH_TEST_CAMPAIGN = 'ProspectIQ test'

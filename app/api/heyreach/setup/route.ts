@@ -14,13 +14,17 @@ import {
 } from '@/lib/heyreach'
 import { campaignsAcrossWorkspaces, listWorkspaces, workspaceKey } from '@/lib/heyreach-workspaces'
 import {
+  ACCEPT_WAIT_DAYS,
   CAMPAIGN_NAME_MAX,
   CLIENT_SCHEDULE,
+  acceptWaitDays,
   describeSequence,
   messageFieldsUsed,
+  plainDays,
+  prepareSequence,
   sequenceFromReply,
   standardSequence,
-  type SequenceNode,
+  type PreparedSequence,
 } from '@/lib/heyreach-sequence'
 import { HEYREACH_MESSAGE_FIELDS } from '@/lib/heyreach-shared'
 
@@ -34,6 +38,9 @@ export const dynamic = 'force-dynamic'
 // /api/heyreach/access. Never in the main workspace: that sends from Dan's
 // LinkedIn. Each step is its own request so each stays inside Netlify's 10
 // second limit, and a retried step never makes a second campaign.
+// v87: people always get 21 days to accept. A copied sequence with a shorter
+// wait is raised to it, one that can't be is refused, and a campaign that was
+// already there isn't started until its own wait is long enough.
 
 const NO_STORE = { headers: { 'Cache-Control': 'no-store' } }
 
@@ -58,18 +65,18 @@ const PostSchema = z.discriminatedUnion('action', [
 // first person sent restarts it.
 const STARTED = new Set(['ACTIVE', 'IN_PROGRESS', 'FINISHED'])
 
-/** The sequence to use: a copy of the template campaign's, or the built-in one. */
-async function loadSequence(template: z.infer<typeof Template> | null, timeoutMs: number): Promise<{ sequence: SequenceNode; source: string }> {
-  if (!template) return { sequence: standardSequence(), source: 'built-in' }
+/** The sequence to use: a copy of the template campaign's, or the built-in one, with its waits put right. */
+async function loadSequence(template: z.infer<typeof Template> | null, timeoutMs: number): Promise<{ prepared: PreparedSequence; source: string }> {
+  if (!template) return { prepared: prepareSequence(standardSequence()), source: 'built-in' }
   const workspace = (await listWorkspaces()).find((w) => w.id === template.workspace_id)
   if (!workspace) throw new Error("The template campaign's workspace isn't set up in ProspectIQ.")
   const key = await workspaceKey(workspace.id)
   const reply = await getHeyReachCampaignSequence(template.campaign_id, key, timeoutMs)
   if (!reply.ok) throw new Error(`HeyReach couldn't give that campaign's sequence: ${heyReachError(reply)}`)
-  return { sequence: sequenceFromReply(reply.body), source: `${workspace.name} · campaign ${template.campaign_id}` }
+  return { prepared: prepareSequence(sequenceFromReply(reply.body)), source: `${workspace.name} · campaign ${template.campaign_id}` }
 }
 
-function summary(sequence: SequenceNode) {
+function summary({ sequence, acceptDays, raisedFrom, problem }: PreparedSequence) {
   const fieldsUsed = messageFieldsUsed(sequence)
   const missing = HEYREACH_MESSAGE_FIELDS.filter((f) => !fieldsUsed.includes(f))
   return {
@@ -78,6 +85,24 @@ function summary(sequence: SequenceNode) {
     warning: missing.length
       ? `This sequence doesn't use ${missing.join(', ')}, so ${missing.length === 1 ? 'that message' : 'those messages'} would never be sent.`
       : null,
+    // v87
+    acceptDays,
+    raisedFrom,
+    problem,
+  }
+}
+
+/**
+ * v87: how long a campaign already in HeyReach gives people to accept. null
+ * when there's no connection request in it, or it couldn't be read.
+ */
+async function campaignAcceptDays(campaignId: number, key: string | undefined): Promise<number | null> {
+  try {
+    const reply = await getHeyReachCampaignSequence(campaignId, key, 2500)
+    return reply.ok ? acceptWaitDays(sequenceFromReply(reply.body)) : null
+  } catch (err) {
+    console.warn(`[Setup] Could not read campaign ${campaignId}'s waits: ${err instanceof Error ? err.message : err}`)
+    return null
   }
 }
 
@@ -129,8 +154,8 @@ export async function POST(req: NextRequest) {
   // ── Show the sequence before anything is created ──
   if (body.action === 'preview') {
     try {
-      const { sequence, source } = await loadSequence(body.template, 5000)
-      return NextResponse.json({ ok: true, source, ...summary(sequence) }, NO_STORE)
+      const { prepared, source } = await loadSequence(body.template, 5000)
+      return NextResponse.json({ ok: true, source, ...summary(prepared) }, NO_STORE)
     } catch (err) {
       return fail(502, err instanceof Error ? err.message : 'Could not read the sequence')
     }
@@ -149,9 +174,12 @@ export async function POST(req: NextRequest) {
   // ── Start the campaign ──
   if (body.action === 'start') {
     try {
-      const before = await getHeyReachCampaign(body.campaign_id, 3000, key)
+      const [before, acceptDays] = await Promise.all([getHeyReachCampaign(body.campaign_id, 3000, key), campaignAcceptDays(body.campaign_id, key)])
       if (!before) return fail(404, `HeyReach can't find campaign ${body.campaign_id} in "${workspace.name}".`)
+      const tooShort = acceptDays !== null && acceptDays < ACCEPT_WAIT_DAYS
+      const waitNote = `"${before.name}" ends people's sequence after ${plainDays(acceptDays ?? 0)} if they haven't accepted, so anyone who accepts later gets no messages. Change that wait to ${ACCEPT_WAIT_DAYS} days in HeyReach`
       if (!STARTED.has(before.status)) {
+        if (tooShort) return fail(409, `Not started. ${waitNote}, then click Try again.`, { status: before.status })
         const reply = await startHeyReachCampaign(body.campaign_id, key, 4000)
         if (!reply.ok) {
           console.warn(`[Setup] StartCampaign ${body.campaign_id} in "${workspace.name}" returned ${reply.status}: ${reply.text.slice(0, 300)}`)
@@ -161,7 +189,7 @@ export async function POST(req: NextRequest) {
       const after = await getHeyReachCampaign(body.campaign_id, 3000, key)
       const status = after?.status || before.status
       console.log(`[Setup] ${auth.user.email} started "${before.name}" (${body.campaign_id}) in "${workspace.name}": ${status}`)
-      return NextResponse.json({ ok: true, status, running: STARTED.has(status), name: after?.name || before.name, senders: after?.accountIds.length ?? before.accountIds.length }, NO_STORE)
+      return NextResponse.json({ ok: true, status, running: STARTED.has(status), warning: tooShort ? `${waitNote}.` : null, name: after?.name || before.name, senders: after?.accountIds.length ?? before.accountIds.length }, NO_STORE)
     } catch (err) {
       return fail(502, err instanceof Error ? err.message : 'Could not reach HeyReach')
     }
@@ -169,7 +197,7 @@ export async function POST(req: NextRequest) {
 
   // ── Create the list and the campaign ──
   const name = body.name.trim()
-  let sequence: SequenceNode
+  let prepared: PreparedSequence
   let source: string
   try {
     const [loaded, senders, existing] = await Promise.all([
@@ -177,14 +205,15 @@ export async function POST(req: NextRequest) {
       listHeyReachSenders(key, 3000),
       listHeyReachCampaigns(3000, key),
     ])
-    sequence = loaded.sequence
+    prepared = loaded.prepared
     source = loaded.source
+    if (prepared.problem) return fail(422, prepared.problem)
 
     // A retry after a timeout finds the campaign it already made.
     const same = existing.find((c) => c.name.trim().toLowerCase() === name.toLowerCase())
     if (same) {
       console.log(`[Setup] "${name}" already exists in "${workspace.name}" (${same.id}); using it`)
-      return NextResponse.json({ ok: true, campaignId: same.id, existing: true, status: same.status, source: null, ...summary(sequence) }, NO_STORE)
+      return NextResponse.json({ ok: true, campaignId: same.id, existing: true, status: same.status, source: null, ...summary(prepared) }, NO_STORE)
     }
 
     const sender = senders.find((s) => s.id === body.sender_id)
@@ -201,7 +230,7 @@ export async function POST(req: NextRequest) {
       return fail(502, `HeyReach didn't create the lead list: ${list.reply.ok ? 'no list ID came back' : heyReachError(list.reply)}`)
     }
     const created = await createHeyReachCampaign(
-      { name, listId: list.listId, linkedInAccountIds: [body.sender_id], schedule: { ...CLIENT_SCHEDULE }, sequence },
+      { name, listId: list.listId, linkedInAccountIds: [body.sender_id], schedule: { ...CLIENT_SCHEDULE }, sequence: prepared.sequence },
       key,
       4000
     )
@@ -210,7 +239,7 @@ export async function POST(req: NextRequest) {
       return fail(502, `HeyReach didn't create the campaign: ${created.reply.ok ? 'no campaign ID came back' : heyReachError(created.reply)}`)
     }
     console.log(`[Setup] ${auth.user.email} created "${name}" (${created.campaignId}) in "${workspace.name}" from ${source}, list ${list.listId}, sender ${body.sender_id}`)
-    return NextResponse.json({ ok: true, campaignId: created.campaignId, listId: list.listId, existing: false, status: 'DRAFT', source, ...summary(sequence) }, NO_STORE)
+    return NextResponse.json({ ok: true, campaignId: created.campaignId, listId: list.listId, existing: false, status: 'DRAFT', source, ...summary(prepared) }, NO_STORE)
   } catch (err) {
     // A timeout here may still have created it. Trying again finds it by name.
     return fail(502, `${err instanceof Error ? err.message : 'Could not reach HeyReach'}. Click Set up again: if the campaign was made, it's picked up rather than made twice.`)
