@@ -44,7 +44,7 @@ function Result({ result }: { result: LateCheckResult }) {
     <div className="mt-3 text-xs">
       <p className="text-brand-cream">
         {result.people.length === 0 ? 'Nobody has accepted late.' : `${result.people.length} accepted after their sequence ended.`}{' '}
-        {result.waiting > 0 && `${result.waiting} more could still accept late.`}
+        {result.waiting > 0 && `${result.waiting}${result.people.length ? ' more' : ''} could still accept late.`}
         <span className="text-brand-beige"> Checked {when(result.checkedAt)}.</span>
       </p>
       {result.problem && <p className="text-red-400 mt-1">{result.problem}</p>}
@@ -176,9 +176,9 @@ export default function LateAccepters() {
             <p className="text-amber-400 text-sm mt-3">You can check who would be moved now. To switch it on, run migration 014 in Supabase first.</p>
           )}
           <div className="flex flex-wrap items-end gap-3 mt-4">
-            <label className="text-brand-beige text-xs flex flex-col gap-1">
+            <label className="text-brand-beige text-xs flex flex-col gap-1 max-w-full">
               Campaign to watch
-              <select value={mainKey} onChange={(e) => chooseMain(e.target.value)} className="text-sm py-2 px-3 min-w-[16rem]">
+              <select value={mainKey} onChange={(e) => chooseMain(e.target.value)} className="text-sm py-2 px-3 w-full sm:w-72 max-w-full">
                 <option value="">Choose a campaign</option>
                 {campaigns.map((c) => (
                   <option key={key(c)} value={key(c)}>
@@ -187,7 +187,7 @@ export default function LateAccepters() {
                 ))}
               </select>
             </label>
-            <label className="text-brand-beige text-xs flex flex-col gap-1">
+            <label className="text-brand-beige text-xs flex flex-col gap-1 max-w-full">
               Move late accepters into
               <select
                 value={lateId}
@@ -196,7 +196,7 @@ export default function LateAccepters() {
                   setPreview(null)
                 }}
                 disabled={!main}
-                className="text-sm py-2 px-3 min-w-[16rem]"
+                className="text-sm py-2 px-3 w-full sm:w-72 max-w-full"
               >
                 <option value="">{main && lateChoices.length === 0 ? 'No other campaign in this workspace' : 'Choose a messages-only campaign'}</option>
                 {lateChoices.map((c) => (
