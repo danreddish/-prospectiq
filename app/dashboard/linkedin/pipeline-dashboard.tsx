@@ -26,6 +26,8 @@ interface PipelineData {
   campaign?: Campaign | null
   days?: number
   funnel?: PipelineFunnel | null
+  /** v87: late accepters in this campaign are moved and messaged automatically */
+  lateCheckOn?: boolean
   leads?: Lead[]
   totalLeads?: number
   truncated?: boolean
@@ -204,6 +206,19 @@ export default function PipelineDashboard({ admin }: { admin: boolean }) {
                   <StatTile label="Replied" value={funnel.replied} note={`${formatRate(funnel.replyRate)} of those messaged`} />
                 </div>
 
+                {/* v87: people HeyReach will never message on its own */}
+                {funnel.stuck > 0 && (
+                  <div className="border border-amber-400/60 rounded-lg p-4" role="alert">
+                    <p className="text-amber-400 font-semibold text-sm">
+                      {funnel.stuck === 1 ? '1 person has accepted but not been messaged' : `${funnel.stuck} people have accepted but not been messaged`}
+                    </p>
+                    <p className="text-brand-cream text-sm mt-1">
+                      Their sequence ended before they accepted, so the campaign won&apos;t message them.{' '}
+                      {data.lateCheckOn ? 'The late accepter check looks for them every hour on weekdays.' : `Message ${funnel.stuck === 1 ? 'them' : 'them all'} yourself on LinkedIn.`} They&apos;re at the top of the list below.
+                    </p>
+                  </div>
+                )}
+
                 <section className="border border-brand-charcoal rounded-lg p-5">
                   <h2 className="text-brand-cream font-semibold">Where everyone is now</h2>
                   <p className="text-brand-beige text-xs mt-1">
@@ -211,11 +226,17 @@ export default function PipelineDashboard({ admin }: { admin: boolean }) {
                   </p>
                   <div className="mt-5 space-y-3">
                     <FunnelBar label="In the campaign" value={funnel.inCampaign} whole={funnel.inCampaign} note={stopped || undefined} />
-                    <FunnelBar label="Request sent" value={funnel.requestsSent} whole={funnel.inCampaign} />
+                    <FunnelBar label="Request sent" value={funnel.requestsSent} whole={funnel.inCampaign} note={funnel.ended ? `${funnel.ended} with sequence ended` : undefined} />
                     <FunnelBar label="Accepted" value={funnel.accepted} whole={funnel.inCampaign} note={`${formatRate(funnel.acceptanceRate)} of requests`} />
                     <FunnelBar label="Messaged" value={funnel.messaged} whole={funnel.inCampaign} />
                     <FunnelBar label="Replied" value={funnel.replied} whole={funnel.inCampaign} note={`${formatRate(funnel.replyRate)} of messaged`} />
                   </div>
+                  {funnel.ended > 0 && (
+                    <p className="text-brand-beige text-xs mt-4">
+                      {funnel.ended === 1 ? "1 person hasn't accepted and their sequence has ended." : `${funnel.ended} people haven't accepted and their sequence has ended.`}{' '}
+                      {data.lateCheckOn ? "If they accept now, they're picked up and messaged automatically." : "If they accept now, they won't be messaged automatically."}
+                    </p>
+                  )}
                   {funnel.requestsSent === 0 && (
                     <p className="text-brand-beige text-xs mt-4">Nothing sent yet. The first connection requests go out at the campaign&apos;s next sending window.</p>
                   )}
@@ -290,7 +311,7 @@ export default function PipelineDashboard({ admin }: { admin: boolean }) {
                             )}
                           </td>
                           <td className="py-3 pr-4">
-                            <span className={`inline-block border rounded-full px-2 py-0.5 text-xs ${l.stage === 'removed' ? 'border-brand-charcoal text-brand-beige' : 'border-brand-rose-gold/60 text-brand-cream'}`}>
+                            <span className={`inline-block border rounded-full px-2 py-0.5 text-xs ${l.stage === 'stuck' ? 'border-amber-400/60 text-amber-400' : l.stage === 'removed' || l.stage === 'ended' ? 'border-brand-charcoal text-brand-beige' : 'border-brand-rose-gold/60 text-brand-cream'}`}>
                               {l.stageLabel}
                             </span>
                             {l.stage === 'already_connected' ? (

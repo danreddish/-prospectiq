@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 import { HEYREACH_TEST_CAMPAIGN } from '@/lib/heyreach-shared'
-import { CAMPAIGN_NAME_MAX, CLIENT_SCHEDULE_LABEL } from '@/lib/heyreach-sequence'
+import { CAMPAIGN_NAME_MAX, CLIENT_SCHEDULE_LABEL, plainDays } from '@/lib/heyreach-sequence'
 
 // v80: admin section on /dashboard/heyreach. One button that does what used
 // to be a dozen clicks in HeyReach for each new client: an empty lead list, a
@@ -39,6 +39,10 @@ interface Preview {
   steps: string[]
   warning: string | null
   source?: string | null
+  /** v87: days people have to accept, what the copied campaign had if it was raised, and why it can't be used */
+  acceptDays: number | null
+  raisedFrom: number | null
+  problem: string | null
 }
 type StepState = 'todo' | 'doing' | 'done' | 'failed'
 
@@ -140,7 +144,7 @@ export default function ClientSetup({ onChange }: { onChange?: () => void }) {
     setPreviewing(true)
     const t = templates.find((x) => templateKey(x) === template)
     post('/api/heyreach/setup', { action: 'preview', template: t ? { workspace_id: t.workspaceId, campaign_id: t.id } : null })
-      .then((json) => live && setPreview({ steps: json.steps || [], warning: json.warning || null, source: json.source }))
+      .then((json) => live && setPreview({ steps: json.steps || [], warning: json.warning || null, source: json.source, acceptDays: json.acceptDays ?? null, raisedFrom: json.raisedFrom ?? null, problem: json.problem || null }))
       .catch((err) => live && setPreviewError(err instanceof Error ? err.message : 'Could not read the sequence'))
       .finally(() => live && setPreviewing(false))
     return () => {
@@ -160,7 +164,7 @@ export default function ClientSetup({ onChange }: { onChange?: () => void }) {
   const chosenTemplate = templates.find((t) => templateKey(t) === template) || null
   const builtIn = template === BUILT_IN
   const sender = senders?.find((s) => String(s.id) === senderId)
-  const ready = !!user && !!workspace && !!sender && !!name.trim() && !!preview && !previewError && !running && !finished
+  const ready = !!user && !!workspace && !!sender && !!name.trim() && !!preview && !preview.problem && !previewError && !running && !finished
 
   const blockers = useMemo(() => {
     const out: string[] = []
@@ -170,8 +174,9 @@ export default function ClientSetup({ onChange }: { onChange?: () => void }) {
     else if (!sender) out.push('choose the LinkedIn account to send from')
     if (!name.trim()) out.push('name the campaign')
     if (previewError) out.push('pick a sequence that can be read')
+    if (preview?.problem) out.push('pick a sequence that gives people long enough to accept')
     return out
-  }, [user, workspace, senders, sender, name, previewError])
+  }, [user, workspace, senders, sender, name, previewError, preview])
 
   function mark(i: number, state: StepState, note = '') {
     setSteps((prev) => prev.map((s, j) => (j === i ? state : s)))
@@ -209,7 +214,10 @@ export default function ClientSetup({ onChange }: { onChange?: () => void }) {
         mark(1, 'doing')
         try {
           const json = await post('/api/heyreach/setup', { action: 'start', workspace_id: workspace.id, campaign_id: id })
-          if (json.running) mark(1, 'done', `Started${json.status === 'FINISHED' ? ': HeyReach shows it as finished until the first person is sent, which restarts it' : ''}. Nothing is sent until someone is approved and sent.`)
+          if (json.running && json.warning) {
+            startProblem = json.warning
+            mark(1, 'failed', `It's running, but ${json.warning}`)
+          } else if (json.running) mark(1, 'done', `Started${json.status === 'FINISHED' ? ': HeyReach shows it as finished until the first person is sent, which restarts it' : ''}. Nothing is sent until someone is approved and sent.`)
           else {
             startProblem = `HeyReach says it's ${String(json.status || 'not running').toLowerCase().replace(/_/g, ' ')}.`
             mark(1, 'failed', `${startProblem} Start it in HeyReach, or click Try again.`)
@@ -340,6 +348,15 @@ export default function ClientSetup({ onChange }: { onChange?: () => void }) {
             {previewError && <p className="text-red-400">{previewError}</p>}
             {preview && (
               <>
+                {preview.acceptDays !== null && !preview.problem && (
+                  <p className="text-brand-cream mb-2">
+                    <span className="font-semibold">People have {plainDays(preview.acceptDays)} to accept</span> before their sequence ends.
+                    {preview.raisedFrom !== null && chosenTemplate && (
+                      <span className="text-amber-400"> &ldquo;{chosenTemplate.name}&rdquo; {preview.raisedFrom > 0 ? `only gives them ${plainDays(preview.raisedFrom)}` : "doesn't give them long enough"}, so the new campaign won&apos;t copy that part.</span>
+                    )}
+                  </p>
+                )}
+                {preview.problem && <p className="text-red-400 mb-2">{preview.problem}</p>}
                 <pre className="text-brand-cream whitespace-pre-wrap font-sans leading-relaxed">{preview.steps.join('\n')}</pre>
                 {preview.warning && <p className="text-red-400 mt-2">{preview.warning}</p>}
                 {builtIn && (

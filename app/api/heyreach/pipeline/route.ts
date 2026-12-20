@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient, createClient } from '@/lib/supabase/server'
 import { isAdmin } from '@/lib/admin'
 import { campaignGrants } from '@/lib/heyreach-access'
 import { getCampaignLeads, getOverallStats } from '@/lib/heyreach'
@@ -27,7 +27,7 @@ const NO_STORE = { headers: { 'Cache-Control': 'no-store' } }
 const PERIODS = [7, 30, 90]
 const DEADLINE_MS = 8500
 
-const STAGE_ORDER: PipelineStage[] = ['replied', 'messaged', 'accepted', 'request_sent', 'waiting', 'paused', 'already_connected', 'finished', 'removed']
+const STAGE_ORDER: PipelineStage[] = ['stuck', 'replied', 'messaged', 'accepted', 'request_sent', 'ended', 'waiting', 'paused', 'already_connected', 'finished', 'removed']
 
 interface ProspectMatch {
   prospectId: string
@@ -71,6 +71,19 @@ async function prospectMatches(supabase: ReturnType<typeof createClient>, userId
     })
   }
   return map
+}
+
+/**
+ * v87: whether late accepters in this campaign are picked up automatically,
+ * and who has been already. Off and nobody until migration 014 has been run.
+ */
+async function lateCheck(campaignId: number): Promise<{ on: boolean; moved: Set<string> }> {
+  const admin = createAdminClient()
+  const [setting, moves] = await Promise.all([
+    admin.from('heyreach_late_accepters').select('enabled').eq('heyreach_campaign_id', campaignId).maybeSingle(),
+    admin.from('heyreach_late_moves').select('profile_slug').eq('heyreach_campaign_id', campaignId).eq('status', 'moved').limit(5000),
+  ])
+  return { on: setting.data?.enabled === true, moved: new Set((moves.data || []).map((m) => m.profile_slug as string)) }
 }
 
 function pickCampaign(campaigns: WorkspaceCampaign[], wantedId: number | null, admin: boolean): WorkspaceCampaign | null {
@@ -134,11 +147,13 @@ export async function GET(req: NextRequest) {
   }
   const end = new Date()
   const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
-  const [leadsRes, statsRes, matchRes] = await Promise.allSettled([
+  const [leadsRes, statsRes, matchRes, lateRes] = await Promise.allSettled([
     getCampaignLeads(campaign.id, { deadline: deadline - 300, apiKey }),
     getOverallStats([campaign.id], start, end, Math.max(1500, Math.min(4500, deadline - Date.now() - 500)), apiKey),
     prospectMatches(supabase, user.id),
+    lateCheck(campaign.id),
   ])
+  const late = lateRes.status === 'fulfilled' ? lateRes.value : { on: false, moved: new Set<string>() }
 
   const matches = matchRes.status === 'fulfilled' ? matchRes.value : new Map<string, ProspectMatch>()
   const leadsError = leadsRes.status === 'rejected' ? say(errorText(leadsRes.reason)) : null
@@ -148,8 +163,10 @@ export async function GET(req: NextRequest) {
   const rawLeads = leadsRes.status === 'fulfilled' ? leadsRes.value.leads : []
   const leads = rawLeads
     .map((l) => {
-      const stage = leadStage(l)
       const slug = linkedInProfileSlug(l.profileUrl)
+      // v87: moved into the Late Accepters campaign, waiting for its first message.
+      const movedLate = leadStage(l) === 'stuck' && !!slug && late.moved.has(slug)
+      const stage: PipelineStage = movedLate ? 'accepted' : leadStage(l)
       const match = (slug && matches.get(slug)) || null
       return {
         ...l,
@@ -157,7 +174,7 @@ export async function GET(req: NextRequest) {
         // The name ProspectIQ sent is cleaner.
         name: match?.name || cleanPersonName(l.name) || l.name,
         stage,
-        stageLabel: STAGE_LABELS[stage],
+        stageLabel: movedLate ? 'Accepted late, message queued' : STAGE_LABELS[stage],
         prospectiq: match,
         companyChangedFrom: match && companyChanged(match.company, l.company) ? match.company : null,
       }
@@ -168,7 +185,7 @@ export async function GET(req: NextRequest) {
       return (b.lastActionTime || b.creationTime || '').localeCompare(a.lastActionTime || a.creationTime || '')
     })
 
-  const funnel = funnelFrom(rawLeads)
+  const funnel = { ...funnelFrom(rawLeads), stuck: leads.filter((l) => l.stage === 'stuck').length }
   console.log(
     `[Pipeline] ${admin ? 'admin' : user.id} ${campaign.name} (${campaign.id}, ${campaign.status}): ${funnel.inCampaign} leads, ${funnel.requestsSent} requests, ${funnel.accepted} accepted, ${funnel.messaged} messaged, ${funnel.replied} replied${leadsRes.status === 'rejected' ? `; leads failed: ${errorText(leadsRes.reason)}` : ''}${statsRes.status === 'rejected' ? `; stats failed: ${errorText(statsRes.reason)}` : ''}. ${Date.now() - startedAt}ms`
   )
@@ -180,6 +197,7 @@ export async function GET(req: NextRequest) {
       campaign,
       days,
       funnel: leadsError ? null : funnel,
+      lateCheckOn: late.on,
       leads,
       totalLeads: leadsRes.status === 'fulfilled' ? leadsRes.value.totalCount : 0,
       truncated: leadsRes.status === 'fulfilled' ? leadsRes.value.truncated : false,

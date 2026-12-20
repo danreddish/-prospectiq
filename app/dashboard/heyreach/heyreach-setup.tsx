@@ -9,6 +9,7 @@ import { HEYREACH_TEST_CAMPAIGN } from '@/lib/heyreach-shared'
 import PipelineAccess from './pipeline-access'
 import WorkspacesAdmin from './workspaces-admin'
 import ClientSetup from './client-setup'
+import LateAccepters from './late-accepters'
 
 interface CampaignCheck {
   keySet: boolean
@@ -262,6 +263,8 @@ export default function HeyReachSetup({
       <ClientSetup key={workspacesVersion} onChange={() => setAccessVersion((v) => v + 1)} />
 
       <PipelineAccess key={`${workspacesVersion}-${accessVersion}`} />
+
+      <LateAccepters key={`late-${workspacesVersion}-${accessVersion}`} />
     </div>
   )
 }

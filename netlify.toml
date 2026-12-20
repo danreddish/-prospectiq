@@ -16,6 +16,10 @@
 [functions."alerts-digest"]
   schedule = "0 7 * * *"
 
+# v87 Late accepters. Weekdays, hourly, UTC (8am to 7pm, an hour later in summer).
+[functions."late-accepters"]
+  schedule = "10 8-19 * * 1-5"
+
 # The /embed route is designed to be framed by the AIWP marketing site.
 # No X-Frame-Options is set anywhere in this repo, so framing is controlled
 # by this frame-ancestors policy alone.

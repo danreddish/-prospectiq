@@ -24,8 +24,9 @@
 //         -> {overallStats, byDayStats} (v78 pipeline)
 //   - 300 requests a minute across the whole API.
 
-import { HEYREACH_MESSAGE_FIELDS, type HeyReachMessages } from '@/lib/heyreach-shared'
-import type { PipelineActivity, PipelineLead } from '@/lib/heyreach-pipeline'
+import { HEYREACH_MESSAGE_FIELDS, type HeyReachMessages } from './heyreach-shared'
+import type { PipelineActivity, PipelineLead } from './heyreach-pipeline'
+import { linkedInProfileSlug } from './linkedin'
 
 const HEYREACH_BASE = 'https://api.heyreach.io/api/public'
 
@@ -267,6 +268,31 @@ export async function addLeadToHeyReach(
 /** Reads a lead back by profile URL, to see what HeyReach stored. */
 export async function getHeyReachLead(profileUrl: string, timeoutMs = 4000, apiKey?: string): Promise<HeyReachReply> {
   return heyReachRequest('/lead/GetLead', { body: { profileUrl }, timeoutMs, apiKey })
+}
+
+/**
+ * v87: whether a sender and a lead have already written to each other, as
+ * far as HeyReach's inbox knows. Conversations are matched on the profile, so
+ * a filter HeyReach ignores can't be mistaken for a chat. Throws when
+ * HeyReach can't be read: the caller leaves that person alone.
+ */
+export async function hasConversation(profileUrl: string, linkedInAccountId: number, apiKey?: string, timeoutMs = 4000): Promise<boolean> {
+  const wanted = linkedInProfileSlug(profileUrl)
+  if (!wanted) throw new Error('No exact LinkedIn profile URL.')
+  const reply = await heyReachRequest('/inbox/GetConversationsV2', {
+    body: { filters: { linkedInAccountIds: [linkedInAccountId], campaignIds: [], leadProfileUrl: profileUrl }, offset: 0, limit: 20 },
+    timeoutMs,
+    apiKey,
+  })
+  if (!reply.ok) throw new Error(`HeyReach conversations returned ${reply.status}: ${reply.text.slice(0, 200)}`)
+  const items = pick<unknown[]>(payload(reply.body), 'items', 'conversations', 'data')
+  if (!Array.isArray(items)) throw new Error("HeyReach's conversations couldn't be read.")
+  return items.some((c) => {
+    const profile = pick<Record<string, unknown>>(c, 'correspondentProfile', 'lead', 'correspondent')
+    if (linkedInProfileSlug(str(pick(profile, 'profileUrl'))) !== wanted) return false
+    const messages = pick<unknown[]>(c, 'messages')
+    return (Array.isArray(messages) && messages.length > 0) || num(pick(c, 'totalMessages')) > 0 || !!str(pick(c, 'lastMessageText', 'lastMessageAt'))
+  })
 }
 
 // ── v78: pipeline ──
