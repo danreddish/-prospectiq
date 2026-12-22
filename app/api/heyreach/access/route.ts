@@ -25,10 +25,16 @@ const PostSchema = z.object({
 
 async function listAll() {
   const admin = createAdminClient()
-  const [accessRes, usersRes] = await Promise.all([
-    admin.from('heyreach_campaign_access').select('user_id, heyreach_campaign_id, workspace_id, can_send, campaign_name, assigned_at').order('assigned_at', { ascending: false }),
+  const base = 'user_id, heyreach_campaign_id, workspace_id, can_send, campaign_name, assigned_at'
+  const [firstRes, usersRes] = await Promise.all([
+    // v86: with the call booking switch, when migration 013 has been run.
+    admin.from('heyreach_campaign_access').select(`${base}, call_booking, call_booking_webhook`).order('assigned_at', { ascending: false }),
     admin.from('profiles').select('id, email, full_name').order('email', { ascending: true }).limit(1000),
   ])
+  const accessRes =
+    firstRes.error && /call_booking/.test(firstRes.error.message)
+      ? await admin.from('heyreach_campaign_access').select(base).order('assigned_at', { ascending: false })
+      : firstRes
   if (accessRes.error) {
     const missing = /heyreach_campaign_access/.test(accessRes.error.message) && /does not exist|schema cache/i.test(accessRes.error.message)
     throw new Error(missing ? 'Run migration 010 (heyreach_campaign_access) in Supabase first.' : accessRes.error.message)
@@ -45,6 +51,8 @@ async function listAll() {
     can_send: a.can_send === true,
     campaign_name: (a.campaign_name as string | null) || null,
     assigned_at: a.assigned_at as string,
+    call_booking: (a as Record<string, unknown>).call_booking === true,
+    call_booking_webhook: ((a as Record<string, unknown>).call_booking_webhook as { id: number | null; host: string; created_at: string } | null) || null,
   }))
   return { users, assignments }
 }
