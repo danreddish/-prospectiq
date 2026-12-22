@@ -542,7 +542,14 @@ export async function writeHeyReachMessages(
   earlier: { msg_1?: string; msg_2?: string } | null,
   opts: ClaudeCallOptions = {}
 ): Promise<Partial<Record<'msg_1' | 'msg_2' | 'msg_3' | 'msg_4', string>>> {
-  const serviceCtx = buildServiceContext(context.serviceProfile)
+  // v85: part 1 (msg_1 welcome, msg_2 relationship) is written without the
+  // sender's service details. In testing on 1 Dec 2026, with them in the
+  // prompt, msg_2 for finance-role prospects kept sliding into the sender's
+  // subject (pensions, share schemes). Only part 2 (msg_3, msg_4) needs to
+  // know what the sender does.
+  const serviceCtx = part === 1
+    ? '\nWhat the sender offers is deliberately left out of these two messages: they are about the other person and their work only.'
+    : buildServiceContext(context.serviceProfile)
   const instructions = context.customInstructions?.trim() || ''
   // The sender's own instructions for this campaign. They are followed, not
   // treated as a hint, unless they clash with the RULES. They also go in the
@@ -584,7 +591,7 @@ export async function writeHeyReachMessages(
       tools: [heyReachMessageTool(keys)],
       tool_choice: { type: 'tool', name: HEYREACH_MESSAGE_TOOL },
       system: `Write LinkedIn messages for the sender's LinkedIn sequence. Return them with the ${HEYREACH_MESSAGE_TOOL} tool.
-Sender: ${context.senderName} | Who the sender is targeting: ${context.niche}${serviceCtx}${customBlock}
+Sender: ${context.senderName}${part === 1 ? '' : ` | Who the sender is targeting: ${context.niche}`}${serviceCtx}${customBlock}
 
 THE FULL SEQUENCE (LINK Method order). You are writing ${keys.join(' and ')} only.
 ${heyReachBrief(instructions)}
